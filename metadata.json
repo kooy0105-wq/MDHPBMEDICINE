@@ -1,0 +1,6 @@
+{
+  "name": "쥐룡",
+  "description": "쥐룡 혈압 측정·카메라 분석·AI 건강 관리 앱 (MDHPBMEDICINE)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

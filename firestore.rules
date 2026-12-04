@@ -1,0 +1,142 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMeasureTime(value) {
+      return value is string && value.size() >= 1 && value.size() <= 30 &&
+        value in ['아침 기상 후', '점심 식후', '저녁 취침 전', '약 복용 전', '약 복용 후', '기타'];
+    }
+
+    function isValidSource(value) {
+      return value is string && value.size() >= 1 && value.size() <= 20 &&
+        value in ['manual', 'camera', 'photo'];
+    }
+
+    function isValidBpRecord(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userId == userId &&
+        data.systolic is int && data.systolic >= 40 && data.systolic <= 300 &&
+        data.diastolic is int && data.diastolic >= 20 && data.diastolic <= 200 &&
+        (!('pulse' in data) || data.pulse == null || (data.pulse is int && data.pulse >= 30 && data.pulse <= 250)) &&
+        isValidMeasureTime(data.measureTime) &&
+        data.memo is string && data.memo.size() <= 200 &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        data.displayTime is string && data.displayTime.size() >= 1 && data.displayTime.size() <= 25 &&
+        isValidSource(data.source) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBpAiAnalysis(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userId == userId &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.riskLevel is string && data.riskLevel.size() >= 1 && data.riskLevel.size() <= 20 &&
+        data.riskLevel in ['low', 'normal', 'elevated', 'high'] &&
+        data.advice is string && data.advice.size() >= 1 && data.advice.size() <= 4000 &&
+        data.recordCount is int && data.recordCount >= 1 && data.recordCount <= 10000 &&
+        data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 20 &&
+        data.mode in ['standard', 'thinking', 'grounded'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCoachMessage(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userId == userId &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 16 &&
+        data.role in ['user', 'model'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 8000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/bp_records/{recordId} {
+      allow get: if isOwner(userId) && isValidId(recordId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(recordId) &&
+        incoming().keys().hasAll([
+          'userId', 'systolic', 'diastolic', 'measureTime', 'memo',
+          'dateKey', 'displayTime', 'source', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'systolic', 'diastolic', 'pulse', 'measureTime', 'memo',
+          'dateKey', 'displayTime', 'source', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidBpRecord(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(recordId) &&
+        isValidBpRecord(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().displayTime == existing().displayTime &&
+        incoming().source == existing().source &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'systolic', 'diastolic', 'pulse', 'measureTime', 'memo', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(recordId);
+    }
+
+    match /users/{userId}/ai_analyses/{analysisId} {
+      allow get: if isOwner(userId) && isValidId(analysisId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(analysisId) &&
+        incoming().keys().hasAll([
+          'userId', 'summary', 'riskLevel', 'advice', 'recordCount', 'mode', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'summary', 'riskLevel', 'advice', 'recordCount', 'mode', 'createdAt'
+        ]) &&
+        isValidBpAiAnalysis(incoming(), userId);
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(analysisId);
+    }
+
+    match /users/{userId}/chat_messages/{messageId} {
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(messageId) &&
+        incoming().keys().hasAll(['userId', 'role', 'text', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'role', 'text', 'createdAt']) &&
+        isValidCoachMessage(incoming(), userId);
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+  }
+}

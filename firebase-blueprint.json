@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "BpRecord": {
+      "title": "Blood Pressure Measurement Record",
+      "description": "A single blood pressure and pulse measurement logged manually or via camera scan.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "systolic": {
+          "type": "integer",
+          "description": "Systolic blood pressure in mmHg (40..300)."
+        },
+        "diastolic": {
+          "type": "integer",
+          "description": "Diastolic blood pressure in mmHg (20..200)."
+        },
+        "pulse": {
+          "type": "integer",
+          "description": "Optional heart rate in bpm (30..250)."
+        },
+        "measureTime": {
+          "type": "string",
+          "enum": [
+            "아침 기상 후",
+            "점심 식후",
+            "저녁 취침 전",
+            "약 복용 전",
+            "약 복용 후",
+            "기타"
+          ],
+          "description": "Measurement timing label."
+        },
+        "memo": {
+          "type": "string",
+          "description": "Optional user note up to 200 characters."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local date key formatted as yyyy-MM-dd for daily filtering."
+        },
+        "displayTime": {
+          "type": "string",
+          "description": "Human-readable measurement timestamp (yyyy-MM-dd HH:mm)."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "camera", "photo"],
+          "description": "Entry source method."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "systolic",
+        "diastolic",
+        "measureTime",
+        "memo",
+        "dateKey",
+        "displayTime",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BpAiAnalysis": {
+      "title": "Blood Pressure AI Analysis Snapshot",
+      "description": "Saved Gemini analysis report for a user's blood pressure trends.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Headline summary of the blood pressure trend."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["low", "normal", "elevated", "high"],
+          "description": "Reference blood pressure risk classification."
+        },
+        "advice": {
+          "type": "string",
+          "description": "Detailed non-diagnostic trend insights and lifestyle suggestions."
+        },
+        "recordCount": {
+          "type": "integer",
+          "description": "Number of blood pressure records included in the analysis."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["standard", "thinking", "grounded"],
+          "description": "AI analysis mode used."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "summary",
+        "riskLevel",
+        "advice",
+        "recordCount",
+        "mode",
+        "createdAt"
+      ]
+    },
+    "CoachMessage": {
+      "title": "AI Health Coach Chat Message",
+      "description": "Single message turn in the user's blood pressure AI coach conversation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "Message speaker role."
+        },
+        "text": {
+          "type": "string",
+          "description": "Chat message content."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "role", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/bp_records/{recordId}": {
+      "schema": { "$ref": "#/entities/BpRecord" },
+      "description": "User-owned blood pressure measurement records."
+    },
+    "/users/{userId}/ai_analyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/BpAiAnalysis" },
+      "description": "User-owned saved AI blood pressure analysis reports."
+    },
+    "/users/{userId}/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CoachMessage" },
+      "description": "User-owned AI blood pressure coach chat messages."
+    }
+  }
+}

@@ -1,0 +1,523 @@
+html
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>스마트 혈압 기록 & 클립보드 복사기</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --copy-btn: #059669;
+    --copy-hover: #047857;
+    --danger: #dc2626;
+    --text: #1e293b;
+    --subtext: #64748b;
+    --border: #e2e8f0;
+  }
+
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif; }
+
+  body {
+    margin: 0;
+    padding: 16px;
+    background-color: var(--bg);
+    color: var(--text);
+  }
+
+  .container {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+
+  header {
+    text-align: center;
+    margin-bottom: 20px;
+  }
+
+  header h1 {
+    margin: 0 0 6px 0;
+    font-size: 1.5rem;
+    color: #0f172a;
+  }
+
+  header p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--subtext);
+  }
+
+  .card {
+    background: var(--card);
+    border-radius: 12px;
+    padding: 18px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    margin-bottom: 16px;
+    border: 1px solid var(--border);
+  }
+
+  .card-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .field label {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--subtext);
+    margin-bottom: 5px;
+  }
+
+  .field input, .field select {
+    width: 100%;
+    padding: 11px 10px;
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text);
+    background: #fff;
+  }
+
+  .field input:focus, .field select:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  button {
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-size: 0.95rem;
+    font-weight: 700;
+    transition: background 0.15s, transform 0.05s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  button:active { transform: scale(0.98); }
+
+  .btn-save {
+    background: var(--primary);
+    color: #fff;
+    flex: 2;
+  }
+  .btn-save:hover { background: var(--primary-hover); }
+
+  .btn-reset {
+    background: #e2e8f0;
+    color: #334155;
+    flex: 1;
+  }
+
+  .btn-copy {
+    background: var(--copy-btn);
+    color: #fff;
+    width: 100%;
+    margin-top: 10px;
+  }
+  .btn-copy:hover { background: var(--copy-hover); }
+
+  .btn-sm {
+    padding: 6px 10px;
+    font-size: 0.8rem;
+    border-radius: 6px;
+  }
+
+  .btn-del-all {
+    background: #fee2e2;
+    color: var(--danger);
+  }
+
+  /* 클립보드 미리보기 영역 */
+  textarea#clipboardBox {
+    width: 100%;
+    height: 150px;
+    padding: 12px;
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: #334155;
+    resize: vertical;
+  }
+
+  /* 혈압 상태 뱃지 */
+  .badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+  .st-normal { background: #dcfce7; color: #166534; }
+  .st-elevated { background: #fef9c3; color: #854d0e; }
+  .st-high { background: #fee2e2; color: #991b1b; }
+  .st-low { background: #e0f2fe; color: #075985; }
+
+  /* 기록 리스트 */
+  .record-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .record-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+  }
+
+  .rec-main {
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+
+  .rec-sub {
+    font-size: 0.8rem;
+    color: var(--subtext);
+    margin-top: 4px;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #0f172a;
+    color: #fff;
+    padding: 10px 20px;
+    border-radius: 999px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s;
+    z-index: 100;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <h1>🩺 혈압 기록 & 클립보드 복사기</h1>
+    <p>혈압과 맥박을 기록하고 텍스트로 한 번에 복사하세요</p>
+  </header>
+
+  <!-- 1. 혈압 입력 카드 -->
+  <div class="card">
+    <div class="card-title">
+      <span>새 혈압 측정 기록</span>
+      <span id="liveStatus" class="badge st-normal">수치 입력 대기</span>
+    </div>
+
+    <div class="grid-3">
+      <div class="field">
+        <label for="sys">수축기(최고) mmHg</label>
+        <input type="number" id="sys" placeholder="120" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="dia">이완기(최저) mmHg</label>
+        <input type="number" id="dia" placeholder="80" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="pulse">맥박 (bpm)</label>
+        <input type="number" id="pulse" placeholder="72" inputmode="numeric">
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="field">
+        <label for="measureTime">측정 시점</label>
+        <select id="measureTime">
+          <option value="아침 기상 후">아침 기상 후</option>
+          <option value="점심 식후">점심 식후</option>
+          <option value="저녁 취침 전">저녁 취침 전</option>
+          <option value="약 복용 전">약 복용 전</option>
+          <option value="약 복용 후">약 복용 후</option>
+          <option value="기타">기타</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="memo">특이사항 메모 (선택)</label>
+        <input type="text" id="memo" placeholder="예: 왼팔 측정, 컨디션 양호">
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button type="button" class="btn-save" id="btnSave">💾 기록 저장하기</button>
+      <button type="button" class="btn-reset" id="btnClearInput">입력 지우기</button>
+    </div>
+  </div>
+
+  <!-- 2. 클립보드 복사 전용 텍스트 스크린 -->
+  <div class="card">
+    <div class="card-title">
+      <span>📋 클립보드 복사 미리보기</span>
+      <select id="copyFormat" style="padding:4px 8px; font-size:0.8rem; border-radius:6px; border:1px solid #cbd5e1;">
+        <option value="all">전체 기록 복사</option>
+        <option value="today">오늘 기록만 복사</option>
+        <option value="latest">가장 최근 1건만 복사</option>
+      </select>
+    </div>
+    <textarea id="clipboardBox" readonly placeholder="저장된 혈압 기록이 여기에 자동으로 정리됩니다..."></textarea>
+    <button type="button" class="btn-copy" id="btnCopy">📋 클립보드에 전체 복사하기</button>
+  </div>
+
+  <!-- 3. 누적 기록 목록 -->
+  <div class="card">
+    <div class="card-title">
+      <span>누적 측정 내역 (<span id="recordCount">0</span>건)</span>
+      <button type="button" class="btn-sm btn-del-all" id="btnDeleteAll">전체 삭제</button>
+    </div>
+    <div class="record-list" id="recordList"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast">클립보드에 복사되었습니다!</div>
+
+<script>
+const STORAGE_KEY = 'bp_tracker_records_v1';
+let records = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+
+const sysEl = document.getElementById('sys');
+const diaEl = document.getElementById('dia');
+const pulseEl = document.getElementById('pulse');
+const timeEl = document.getElementById('measureTime');
+const memoEl = document.getElementById('memo');
+const liveStatusEl = document.getElementById('liveStatus');
+const clipboardBox = document.getElementById('clipboardBox');
+const copyFormatEl = document.getElementById('copyFormat');
+
+// 혈압 수치 구간 판별 (일반적 성인 기준 안내용)
+function evaluateBP(sys, dia) {
+  if (sys < 90 || dia < 60) return { label: '저혈압 범위', cls: 'st-low' };
+  if (sys >= 140 || dia >= 90) return { label: '높은 혈압 주의', cls: 'st-high' };
+  if (sys >= 120 || dia >= 80) return { label: '주의/상승 단계', cls: 'st-elevated' };
+  return { label: '정상 범위', cls: 'st-normal' };
+}
+
+// 입력 중 실시간 상태 뱃지 업데이트
+function updateLiveBadge() {
+  const s = Number(sysEl.value);
+  const d = Number(diaEl.value);
+  if (!s || !d) {
+    liveStatusEl.textContent = '수치 입력 대기';
+    liveStatusEl.className = 'badge st-normal';
+    return;
+  }
+  const res = evaluateBP(s, d);
+  liveStatusEl.textContent = res.label;
+  liveStatusEl.className = `badge ${res.cls}`;
+}
+sysEl.addEventListener('input', updateLiveBadge);
+diaEl.addEventListener('input', updateLiveBadge);
+
+// 현재 날짜/시간 포맷 생성
+function getFormattedNow() {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  return {
+    dateKey: `${yyyy}-${mm}-${dd}`,
+    fullStr: `${yyyy}-${mm}-${dd} ${hh}:${min}`
+  };
+}
+
+function showToast(msg) {
+  const toast = document.getElementById('toast');
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 2200);
+}
+
+// 클립보드 텍스트 생성 및 화면 갱신
+function renderAll() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  document.getElementById('recordCount').textContent = records.length;
+
+  const listEl = document.getElementById('recordList');
+  listEl.innerHTML = '';
+
+  if (records.length === 0) {
+    listEl.innerHTML = '<div style="text-align:center; color:#94a3b8; padding:20px 0;">아직 저장된 혈압 기록이 없습니다.</div>';
+    clipboardBox.value = '';
+    return;
+  }
+
+  // 목록 렌더링
+  records.forEach((rec, idx) => {
+    const st = evaluateBP(rec.sys, rec.dia);
+    const div = document.createElement('div');
+    div.className = 'record-item';
+    div.innerHTML = `
+      <div>
+        <div class="rec-main">
+          ${rec.sys} / ${rec.dia} mmHg <span style="font-size:0.9rem; color:#475569;">(맥박 ${rec.pulse || '-'})</span>
+          <span class="badge ${st.cls}" style="margin-left:6px;">${st.label}</span>
+        </div>
+        <div class="rec-sub">
+${rec.timestamp} · ${rec.when} ${rec.memo ? · 📝 ${rec.memo} : ''}
+
+
+
+복사
+삭제
+
+`;
+listEl.appendChild(div);
+});
+// 클립보드 미리보기 포맷 필터링
+const todayKey = getFormattedNow().dateKey;
+const mode = copyFormatEl.value;
+let targetRecords = records;
+if (mode === 'today') {
+targetRecords = records.filter(r => r.dateKey === todayKey);
+} else if (mode === 'latest') {
+targetRecords = records.slice(0, 1);
+}
+if (targetRecords.length === 0) {
+clipboardBox.value = '선택한 조건에 해당하는 기록이 없습니다.';
+return;
+}
+const lines = targetRecords.map((r, i) => {
+const pulseText = r.pulse ?  / 맥박 ${r.pulse}bpm : '';
+const memoText = r.memo ?  (${r.memo}) : '';
+return ${i + 1}. [${r.timestamp} | ${r.when}] 혈압 ${r.sys}/${r.dia} mmHg${pulseText}${memoText};
+});
+clipboardBox.value = [혈압 측정 기록]\n + lines.join('\n');
+}
+// 기록 저장 버튼
+document.getElementById('btnSave').addEventListener('click', () => {
+const sys = Number(sysEl.value);
+const dia = Number(diaEl.value);
+const pulse = pulseEl.value ? Number(pulseEl.value) : null;
+if (!sys || !dia) {
+alert('수축기(최고) 혈압과 이완기(최저) 혈압을 모두 입력해 주세요.');
+sysEl.focus();
+return;
+}
+const nowInfo = getFormattedNow();
+records.unshift({
+id: Date.now(),
+dateKey: nowInfo.dateKey,
+timestamp: nowInfo.fullStr,
+sys,
+dia,
+pulse,
+when: timeEl.value,
+memo: memoEl.value.trim()
+});
+// 입력칸 비우기
+sysEl.value = '';
+diaEl.value = '';
+pulseEl.value = '';
+memoEl.value = '';
+updateLiveBadge();
+renderAll();
+showToast('혈압 기록이 저장되었습니다!');
+});
+// 입력 초기화
+document.getElementById('btnClearInput').addEventListener('click', () => {
+sysEl.value = '';
+diaEl.value = '';
+pulseEl.value = '';
+memoEl.value = '';
+updateLiveBadge();
+sysEl.focus();
+});
+// 전체/필터 클립보드 복사
+document.getElementById('btnCopy').addEventListener('click', () => {
+if (!clipboardBox.value.trim() || records.length === 0) {
+alert('복사할 혈압 기록이 없습니다.');
+return;
+}
+clipboardBox.select();
+navigator.clipboard.writeText(clipboardBox.value);
+showToast('📋 클립보드에 복사 완료! 원하는 곳에 붙여넣으세요.');
+});
+// 개별 1건 복사
+window.copySingle = function(idx) {
+const r = records[idx];
+if (!r) return;
+const pulseText = r.pulse ?  / 맥박 ${r.pulse}bpm : '';
+const memoText = r.memo ?  (${r.memo}) : '';
+const text = [${r.timestamp} | ${r.when}] 혈압 ${r.sys}/${r.dia} mmHg${pulseText}${memoText};
+navigator.clipboard.writeText(text);
+showToast('📋 해당 기록 1건이 복사되었습니다!');
+};
+// 개별 삭제
+window.deleteRecord = function(idx) {
+records.splice(idx, 1);
+renderAll();
+};
+// 전체 삭제
+document.getElementById('btnDeleteAll').addEventListener('click', () => {
+if (records.length === 0) return;
+if (confirm('저장된 모든 혈압 기록을 삭제하시겠습니까?')) {
+records = [];
+renderAll();
+showToast('모든 기록이 삭제되었습니다.');
+}
+});
+copyFormatEl.addEventListener('change', renderAll);
+// 초기 렌더링
+renderAll();
+
+
+
+---
+
+### 주요 기능 요약
+1. **원터치 입력 & 상태 표시:** 수축기·이완기 혈압과 맥박, 측정 시점(아침 기상 후, 취침 전 등), 메모를 입력하면 수치 범위를 즉시 표시하고 기기 내부(`localStorage`)에 자동 저장합니다.
+2. **맞춤형 클립보드 복사:** **전체 기록 복사**, **오늘 기록만 복사**, **가장 최근 1건만 복사** 중 원하는 범위를 골라 버튼 한 번으로 클립보드에 복사할 수 있습니다.
+3. **개별 복사 및 관리:** 누적된 내역 리스트에서 특정 날짜의 기록만 골라 복사하거나 삭제할 수 있습니다.
+
+*(참고: 앱에 표시되는 혈압 구간 라벨은 일반적인 성인 기준의 단순 참고용이며, 정확한 혈압 관리 및 의학적 판단은 반드시 담당 의사와 상담하시기 바랍니다.)*
+
+<FollowUp>
+이 혈압 기록기에 추가로 넣고 싶은 기능이 있으시면 알려주세요:
+* Google AI Studio Build에 바로 붙여넣어 쓸 수 있는 **앱 제작용 프롬프트 버전**
+* 측정된 혈압 수치를 **꺾은선 그래프로 시각화하는 기능** 또는 **CSV(엑셀) 파일 내보내기 기능**
+</FollowUp>
