@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,8 +58,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +77,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -89,6 +94,7 @@ import com.example.ui.theme.SlateDarkBg
 import com.example.ui.theme.VerdigrisPrimary
 import com.example.viewmodel.BpViewModel
 import com.example.viewmodel.ScanUiState
+import kotlin.math.roundToInt
 
 private const val TAG = "CameraScanScreen"
 
@@ -117,7 +123,7 @@ fun CameraScanScreen(
     ) { granted ->
         hasCameraPermission = granted
         if (!granted) {
-            viewModel.showMessage("카메라 권한이 거부되었습니다. 갤러리 사진 선택을 이용할 수 있습니다.")
+            viewModel.showMessage("카메라 권한이 거부되었습니다. 사진 선택 또는 직접 입력을 이용해 주세요.")
         }
     }
 
@@ -132,6 +138,12 @@ fun CameraScanScreen(
                 viewModel.showMessage("선택한 이미지를 불러오지 못했습니다.")
             }
         }
+    }
+
+    val launchPhotoPicker: () -> Unit = {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -166,17 +178,13 @@ fun CameraScanScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "혈압계 화면을 촬영하거나 사진을 선택하면 AI가 숫자를 자동 판독합니다.",
+                        text = "혈압계 화면을 촬영하거나 사진을 선택하면 AI 판독 후 바로 확인·수정할 수 있습니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 OutlinedButton(
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
+                    onClick = launchPhotoPicker,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .height(48.dp)
@@ -194,7 +202,9 @@ fun CameraScanScreen(
                         CameraPermissionCard(
                             onRequestPermission = {
                                 permissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
+                            },
+                            onPickPhoto = launchPhotoPicker,
+                            onManualEntry = onNavigateToTracker
                         )
                     } else {
                         Box(
@@ -232,7 +242,7 @@ fun CameraScanScreen(
                                             cameraError = null
                                         } catch (e: Exception) {
                                             Log.e(TAG, "CameraX bind failed", e)
-                                            cameraError = "카메라를 초기화할 수 없습니다: ${e.localizedMessage ?: "장치 오류"}"
+                                            cameraError = "카메라를 초기화할 수 없습니다. 사진 선택 또는 직접 입력을 이용해 주세요."
                                         }
                                     }, ContextCompat.getMainExecutor(ctx))
                                     previewView
@@ -292,17 +302,36 @@ fun CameraScanScreen(
                             if (cameraError != null) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.errorContainer,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
                                         .padding(14.dp)
                                 ) {
-                                    Text(
-                                        text = cameraError!!,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = cameraError!!,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = launchPhotoPicker,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("사진 선택")
+                                            }
+                                            OutlinedButton(
+                                                onClick = onNavigateToTracker,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("직접 입력")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -311,7 +340,7 @@ fun CameraScanScreen(
                             onClick = {
                                 val capture = imageCapture
                                 if (capture == null) {
-                                    viewModel.showMessage("카메라가 아직 준비 중입니다.")
+                                    viewModel.showMessage("카메라가 준비되지 않았습니다. '사진 선택' 또는 직접 입력을 이용해 주세요.")
                                     return@Button
                                 }
                                 capture.takePicture(
@@ -388,142 +417,94 @@ fun CameraScanScreen(
 
                 is ScanUiState.Success -> {
                     val reading = state.reading
-                    val evaluated = if (reading.systolic != null && reading.diastolic != null) {
-                        BpCategory.evaluate(reading.systolic, reading.diastolic)
-                    } else null
-
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, VerdigrisPrimary.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            state.preview?.let { bmp ->
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "분석 완료 혈압계 사진",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(190.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                )
+                    ScanReviewEditCard(
+                        preview = state.preview,
+                        headerTitle = "AI 판독 결과 확인 (신뢰도: ${reading.confidence})",
+                        helperNote = reading.notes,
+                        isErrorState = false,
+                        initialSystolic = reading.systolic?.toString().orEmpty(),
+                        initialDiastolic = reading.diastolic?.toString().orEmpty(),
+                        initialPulse = reading.pulse?.toString().orEmpty(),
+                        onSave = { sys, dia, pulse ->
+                            viewModel.saveReviewedScanValues(sys, dia, pulse, state.source) {
+                                onNavigateToTracker()
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "AI 판독 결과 (신뢰도: ${reading.confidence})",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                BpStatusBadge(category = evaluated, placeholderText = "재확인 필요")
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                MetricTile("수축기", reading.systolic?.toString() ?: "-", "mmHg", Modifier.weight(1f))
-                                MetricTile("이완기", reading.diastolic?.toString() ?: "-", "mmHg", Modifier.weight(1f))
-                                MetricTile("맥박", reading.pulse?.toString() ?: "-", "bpm", Modifier.weight(1f))
-                            }
-
-                            Text(
-                                text = reading.notes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        viewModel.saveScannedReadingDirectly(reading, state.source) {
-                                            onNavigateToTracker()
-                                        }
-                                    },
-                                    enabled = reading.systolic != null && reading.diastolic != null,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
-                                        .testTag("save_scanned_bp_button")
-                                ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("바로 저장")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.applyScanToForm(reading, state.source)
-                                        viewModel.resetScanState()
-                                        onNavigateToTracker()
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
-                                        .testTag("fill_scanned_form_button")
-                                ) {
-                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("입력칸 채우기")
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = viewModel::resetScanState,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("rescan_camera_button")
-                            ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("다시 촬영하기")
-                            }
-                        }
-                    }
+                        },
+                        onFillForm = { sys, dia, pulse ->
+                            viewModel.applyValuesToForm(sys, dia, pulse, state.source)
+                            viewModel.resetScanState()
+                            onNavigateToTracker()
+                        },
+                        onRescan = viewModel::resetScanState
+                    )
                 }
 
                 is ScanUiState.Error -> {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                    if (state.preview != null) {
+                        ScanReviewEditCard(
+                            preview = state.preview,
+                            headerTitle = "자동 판독 미인식 · 사진 보며 직접 입력",
+                            helperNote = state.message,
+                            isErrorState = true,
+                            initialSystolic = "",
+                            initialDiastolic = "",
+                            initialPulse = "",
+                            onSave = { sys, dia, pulse ->
+                                viewModel.saveReviewedScanValues(sys, dia, pulse, state.source) {
+                                    onNavigateToTracker()
+                                }
+                            },
+                            onFillForm = { sys, dia, pulse ->
+                                viewModel.applyValuesToForm(sys, dia, pulse, state.source)
+                                viewModel.resetScanState()
+                                onNavigateToTracker()
+                            },
+                            onRescan = viewModel::resetScanState
+                        )
+                    } else {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "혈압계 판독 실패",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Button(
-                                onClick = viewModel::resetScanState,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("retry_scan_button")
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("다시 시도하기")
+                                Text(
+                                    text = "혈압계 판독 실패",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = state.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = viewModel::resetScanState,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("retry_scan_button")
+                                    ) {
+                                        Text("다시 시도하기")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.resetScanState()
+                                            onNavigateToTracker()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("error_manual_entry_button")
+                                    ) {
+                                        Text("직접 입력")
+                                    }
+                                }
                             }
                         }
                     }
@@ -536,7 +517,226 @@ fun CameraScanScreen(
 }
 
 @Composable
-private fun CameraPermissionCard(onRequestPermission: () -> Unit) {
+private fun ScanReviewEditCard(
+    preview: Bitmap?,
+    headerTitle: String,
+    helperNote: String,
+    isErrorState: Boolean,
+    initialSystolic: String,
+    initialDiastolic: String,
+    initialPulse: String,
+    onSave: (String, String, String) -> Unit,
+    onFillForm: (String, String, String) -> Unit,
+    onRescan: () -> Unit
+) {
+    var sysText by remember(preview, initialSystolic) { mutableStateOf(initialSystolic) }
+    var diaText by remember(preview, initialDiastolic) { mutableStateOf(initialDiastolic) }
+    var pulseText by remember(preview, initialPulse) { mutableStateOf(initialPulse) }
+
+    val sysInt = sysText.toIntOrNull()
+    val diaInt = diaText.toIntOrNull()
+    val isInverted = sysInt != null && diaInt != null && sysInt <= diaInt
+    val isValidBp = sysInt != null && diaInt != null && sysInt in 50..280 && diaInt in 30..180 && sysInt > diaInt
+    val evaluated = if (isValidBp) BpCategory.evaluate(sysInt!!, diaInt!!) else null
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.2.dp,
+            color = if (isErrorState) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else VerdigrisPrimary.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            preview?.let { bmp ->
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "촬영된 혈압계 액정 사진",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isErrorState) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                BpStatusBadge(category = evaluated, placeholderText = "확인 필요")
+            }
+
+            if (helperNote.isNotBlank()) {
+                Surface(
+                    color = if (isErrorState) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = helperNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isErrorState) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            // Split-view editable numeric verification fields
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = sysText,
+                    onValueChange = { sysText = it.filter { c -> c.isDigit() }.take(3) },
+                    label = { Text("수축기") },
+                    placeholder = { Text("120") },
+                    singleLine = true,
+                    isError = isInverted,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("scan_review_systolic_input")
+                )
+                OutlinedTextField(
+                    value = diaText,
+                    onValueChange = { diaText = it.filter { c -> c.isDigit() }.take(3) },
+                    label = { Text("이완기") },
+                    placeholder = { Text("80") },
+                    singleLine = true,
+                    isError = isInverted,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("scan_review_diastolic_input")
+                )
+                OutlinedTextField(
+                    value = pulseText,
+                    onValueChange = { pulseText = it.filter { c -> c.isDigit() }.take(3) },
+                    label = { Text("맥박") },
+                    placeholder = { Text("72") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("scan_review_pulse_input")
+                )
+            }
+
+            if (isInverted) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "수축기와 이완기가 뒤바뀌었을 수 있습니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                val temp = sysText
+                                sysText = diaText
+                                diaText = temp
+                            },
+                            modifier = Modifier.testTag("swap_scan_bp_button")
+                        ) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("수축기↔이완기 교정", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else if (isValidBp) {
+                val pp = sysInt!! - diaInt!!
+                val map = (diaInt + pp / 3.0).roundToInt()
+                Text(
+                    text = "계산 지표: 맥압(PP) $pp mmHg · 평균동맥압(MAP) $map mmHg",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                    color = VerdigrisPrimary
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { onSave(sysText, diaText, pulseText) },
+                    enabled = isValidBp,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("save_scanned_bp_button")
+                ) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("바로 저장")
+                }
+                OutlinedButton(
+                    onClick = { onFillForm(sysText, diaText, pulseText) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("fill_scanned_form_button")
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("입력칸 채우기")
+                }
+            }
+
+            OutlinedButton(
+                onClick = onRescan,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("rescan_camera_button")
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("다시 촬영하기")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraPermissionCard(
+    onRequestPermission: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onManualEntry: () -> Unit
+) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -569,7 +769,7 @@ private fun CameraPermissionCard(onRequestPermission: () -> Unit) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "혈압계 액정 화면을 실시간으로 비추어 수축기·이완기·맥박 수치를 자동 인식합니다.",
+                text = "혈압계 액정 화면을 실시간으로 비추어 수축기·이완기·맥박 수치를 자동 인식합니다. 권한 없이도 갤러리 사진 선택이나 직접 입력을 바로 사용할 수 있습니다.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -584,41 +784,35 @@ private fun CameraPermissionCard(onRequestPermission: () -> Unit) {
             ) {
                 Text("카메라 권한 허용하기")
             }
-        }
-    }
-}
-
-@Composable
-private fun MetricTile(
-    label: String,
-    value: String,
-    unit: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = MonoFontFamily),
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = unit,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onPickPhoto,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("permission_fallback_pick_photo_button")
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("사진 선택")
+                }
+                OutlinedButton(
+                    onClick = onManualEntry,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("permission_fallback_manual_button")
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("직접 입력")
+                }
+            }
         }
     }
 }

@@ -42,7 +42,10 @@ service cloud.firestore {
         data.userId == userId &&
         data.systolic is int && data.systolic >= 40 && data.systolic <= 300 &&
         data.diastolic is int && data.diastolic >= 20 && data.diastolic <= 200 &&
+        data.systolic > data.diastolic &&
         (!('pulse' in data) || data.pulse == null || (data.pulse is int && data.pulse >= 30 && data.pulse <= 250)) &&
+        (!('arm' in data) || data.arm == null || (data.arm is string && data.arm.size() <= 10 && data.arm in ['LEFT', 'RIGHT'])) &&
+        (!('posture' in data) || data.posture == null || (data.posture is string && data.posture.size() <= 10 && data.posture in ['SITTING', 'LYING'])) &&
         isValidMeasureTime(data.measureTime) &&
         data.memo is string && data.memo.size() <= 200 &&
         data.dateKey is string && data.dateKey.size() == 10 &&
@@ -58,7 +61,7 @@ service cloud.firestore {
         data.userId == userId &&
         data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
         data.riskLevel is string && data.riskLevel.size() >= 1 && data.riskLevel.size() <= 20 &&
-        data.riskLevel in ['low', 'normal', 'elevated', 'high'] &&
+        data.riskLevel in ['low', 'normal', 'elevated', 'stage_1', 'stage_2', 'crisis', 'high'] &&
         data.advice is string && data.advice.size() >= 1 && data.advice.size() <= 4000 &&
         data.recordCount is int && data.recordCount >= 1 && data.recordCount <= 10000 &&
         data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 20 &&
@@ -87,7 +90,7 @@ service cloud.firestore {
           'dateKey', 'displayTime', 'source', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'systolic', 'diastolic', 'pulse', 'measureTime', 'memo',
+          'userId', 'systolic', 'diastolic', 'pulse', 'arm', 'posture', 'measureTime', 'memo',
           'dateKey', 'displayTime', 'source', 'createdAt', 'updatedAt'
         ]) &&
         isValidBpRecord(incoming(), userId);
@@ -101,7 +104,7 @@ service cloud.firestore {
         incoming().displayTime == existing().displayTime &&
         incoming().source == existing().source &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'systolic', 'diastolic', 'pulse', 'measureTime', 'memo', 'updatedAt'
+          'systolic', 'diastolic', 'pulse', 'arm', 'posture', 'measureTime', 'memo', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(recordId);

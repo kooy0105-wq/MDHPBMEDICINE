@@ -100,7 +100,9 @@ fun BpStatusBadge(
         BpCategory.LOW -> Triple(BpLowBg, BpLowFg, category.labelKo)
         BpCategory.NORMAL -> Triple(BpNormalBg, BpNormalFg, category.labelKo)
         BpCategory.ELEVATED -> Triple(BpElevatedBg, BpElevatedFg, category.labelKo)
-        BpCategory.HIGH -> Triple(BpHighBg, BpHighFg, category.labelKo)
+        BpCategory.STAGE_1 -> Triple(Color(0xFFFFEDD5), Color(0xFF9A3412), category.labelKo)
+        BpCategory.STAGE_2 -> Triple(BpHighBg, BpHighFg, category.labelKo)
+        BpCategory.CRISIS -> Triple(Color(0xFF991B1B), Color.White, category.labelKo)
         null -> Triple(
             MaterialTheme.colorScheme.surfaceVariant,
             MaterialTheme.colorScheme.onSurfaceVariant,
@@ -248,6 +250,7 @@ fun RatDragonAnimatedBackdrop(
 fun RatDragonHeroBanner(
     latestRecord: BpRecord?,
     totalCount: Int,
+    isGuestMode: Boolean,
     onQuickCameraClick: () -> Unit,
     onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -294,7 +297,7 @@ fun RatDragonHeroBanner(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = "MDHPBMEDICINE",
+                                text = if (isGuestMode) "로컬 안전 모드" else "MDHPBMEDICINE",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -316,7 +319,7 @@ fun RatDragonHeroBanner(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "로그아웃",
+                            contentDescription = if (isGuestMode) "로그인 화면으로 이동" else "로그아웃",
                             tint = SlateDarkBg.copy(alpha = 0.78f)
                         )
                     }
@@ -398,11 +401,13 @@ fun RatDragonHeroBanner(
 @Composable
 fun BpTrendChart(
     records: List<BpRecord>,
+    periodLabel: String = "최근 14일",
     modifier: Modifier = Modifier
 ) {
-    val ordered = records.take(14).reversed()
+    val ordered = records.take(24).reversed()
     val sysColor = FlameTertiary
     val diaColor = VerdigrisPrimary
+    val pulseColor = CopperSecondary
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -419,16 +424,17 @@ fun BpTrendChart(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "최근 혈압 추이 (최대 14건)",
+                    text = "혈압·맥박 추이 ($periodLabel)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LegendDot(color = sysColor, label = "수축기")
                     LegendDot(color = diaColor, label = "이완기")
+                    LegendDot(color = pulseColor, label = "맥박")
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -437,11 +443,11 @@ fun BpTrendChart(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp),
+                        .height(148.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "혈압 기록이 2건 이상 쌓이면 추이 그래프가 표시됩니다.",
+                        text = "선택한 기간에 2건 이상 기록이 쌓이면 추이 그래프가 표시됩니다.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = labelColor
                     )
@@ -450,12 +456,12 @@ fun BpTrendChart(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
+                        .height(196.dp)
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val minVal = 50f
+                        val minVal = 45f
                         val maxVal = maxOf(
-                            170f,
+                            175f,
                             (ordered.maxOf { it.systolic }.toFloat() + 15f)
                         )
                         val padLeft = 16f
@@ -471,7 +477,6 @@ fun BpTrendChart(
                             return padTop + h * (1f - frac)
                         }
 
-                        // Reference threshold lines: 140, 120, 80 mmHg
                         val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
                         listOf(140f, 120f, 80f).forEach { ref ->
                             val y = yFor(ref)
@@ -491,31 +496,39 @@ fun BpTrendChart(
                         val diaPoints = ordered.mapIndexed { idx, rec ->
                             Offset(padLeft + idx * stepX, yFor(rec.diastolic.toFloat()))
                         }
+                        val pulsePoints = ordered.mapIndexedNotNull { idx, rec ->
+                            rec.pulse?.let { p -> Offset(padLeft + idx * stepX, yFor(p.toFloat())) }
+                        }
 
-                        fun drawSeries(points: List<Offset>, color: Color) {
-                            val path = Path().apply {
-                                moveTo(points.first().x, points.first().y)
-                                for (i in 1 until points.size) {
-                                    lineTo(points[i].x, points[i].y)
+                        fun drawSeries(points: List<Offset>, color: Color, dashed: Boolean = false) {
+                            if (points.isEmpty()) return
+                            if (points.size >= 2) {
+                                val path = Path().apply {
+                                    moveTo(points.first().x, points.first().y)
+                                    for (i in 1 until points.size) {
+                                        lineTo(points[i].x, points[i].y)
+                                    }
                                 }
-                            }
-                            drawPath(
-                                path = path,
-                                color = color,
-                                style = Stroke(
-                                    width = 6f,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
+                                drawPath(
+                                    path = path,
+                                    color = color,
+                                    style = Stroke(
+                                        width = if (dashed) 4f else 6f,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round,
+                                        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f) else null
+                                    )
                                 )
-                            )
+                            }
                             points.forEach { pt ->
-                                drawCircle(color = Color.White, radius = 9f, center = pt)
-                                drawCircle(color = color, radius = 6f, center = pt)
+                                drawCircle(color = Color.White, radius = if (dashed) 6.5f else 8.5f, center = pt)
+                                drawCircle(color = color, radius = if (dashed) 4.5f else 5.8f, center = pt)
                             }
                         }
 
-                        drawSeries(sysPoints, sysColor)
+                        drawSeries(pulsePoints, pulseColor, dashed = true)
                         drawSeries(diaPoints, diaColor)
+                        drawSeries(sysPoints, sysColor)
                     }
                 }
                 Spacer(Modifier.height(6.dp))

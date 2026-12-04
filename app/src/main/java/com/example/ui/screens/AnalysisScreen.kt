@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,13 +53,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AnalysisMode
+import com.example.data.AnalysisPeriod
 import com.example.data.BpAiAnalysis
 import com.example.data.BpCategory
 import com.example.data.UiState
 import com.example.data.computeBpStats
+import com.example.data.filterRecordsByPeriod
 import com.example.ui.components.BpStatusBadge
 import com.example.ui.components.BpTrendChart
 import com.example.ui.components.MedicalDisclaimerCard
+import com.example.ui.theme.BpElevatedBg
+import com.example.ui.theme.BpElevatedFg
 import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.VerdigrisPrimary
@@ -72,12 +77,21 @@ fun AnalysisScreen(viewModel: BpViewModel) {
     val analysesState by viewModel.analysesState.collectAsStateWithLifecycle()
     val runState by viewModel.analysisRunState.collectAsStateWithLifecycle()
     val selectedMode by viewModel.selectedAnalysisMode.collectAsStateWithLifecycle()
+    val selectedPeriod by viewModel.selectedPeriod.collectAsStateWithLifecycle()
     val quickTip by viewModel.quickTip.collectAsStateWithLifecycle()
     val isQuickTipLoading by viewModel.isQuickTipLoading.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val records = (recordsState as? UiState.Success)?.data.orEmpty()
-    val stats = remember(records) { computeBpStats(records) }
+    val allRecords = (recordsState as? UiState.Success)?.data.orEmpty()
+    val filteredRecords = remember(allRecords, selectedPeriod) {
+        filterRecordsByPeriod(allRecords, selectedPeriod)
+    }
+    val stats = remember(filteredRecords) { computeBpStats(filteredRecords) }
+    val periodChartLabel = if (selectedPeriod == AnalysisPeriod.ALL) {
+        "전체 기간"
+    } else {
+        "최근 ${selectedPeriod.labelKo}"
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -91,21 +105,36 @@ fun AnalysisScreen(viewModel: BpViewModel) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "header") {
-                Column {
-                    Text(
-                        text = "혈압 데이터 분석",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "누적 혈압 통계·그래프와 쥐룡 AI 정밀 리포트를 확인하세요.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Text(
+                            text = "혈압 데이터 분석",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "기간별 혈압·맥박 추세, 맥압(PP)·평균동맥압(MAP) 및 AI 정밀 리포트를 확인하세요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AnalysisPeriod.entries.forEach { period ->
+                            FilterChip(
+                                selected = selectedPeriod == period,
+                                onClick = { viewModel.selectAnalysisPeriod(period) },
+                                label = { Text(period.labelKo) },
+                                modifier = Modifier.testTag("analysis_period_${period.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
 
-            // KPI Stats Row
+            // KPI Stats Grid (2x2)
             item(key = "stats_row") {
                 if (stats == null) {
                     Surface(
@@ -114,45 +143,101 @@ fun AnalysisScreen(viewModel: BpViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "혈압 기록을 1건 이상 등록하면 평균 혈압, 변동 폭, AI 분석 리포트가 활성화됩니다.",
+                            text = "선택한 기간(${selectedPeriod.labelKo})에 기록된 혈압이 없습니다. 혈압 기록을 등록하면 평균 혈압, 맥압(PP), AI 정밀 리포트가 활성화됩니다.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(18.dp)
                         )
                     }
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        StatCard(
-                            title = "평균 혈압",
-                            value = "${stats.avgSystolic}/${stats.avgDiastolic}",
-                            sub = "mmHg (${stats.count}건)",
-                            modifier = Modifier.weight(1.2f)
-                        )
-                        StatCard(
-                            title = "평균 맥박",
-                            value = stats.avgPulse?.toString() ?: "-",
-                            sub = "bpm",
-                            modifier = Modifier.weight(0.8f)
-                        )
-                        StatCard(
-                            title = "정상 비율",
-                            value = "${(stats.normalCount * 100 / stats.count)}%",
-                            sub = "주의 ${stats.elevatedCount + stats.highCount}건",
-                            modifier = Modifier.weight(1f)
-                        )
+                    val elevatedAndHighCount = stats.stage1Count + stats.stage2Count + stats.crisisCount
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StatCard(
+                                title = "평균 혈압 (${stats.count}건)",
+                                value = "${stats.avgSystolic}/${stats.avgDiastolic}",
+                                sub = "최저 ${stats.minSystolic}/${stats.minDiastolic} · 최고 ${stats.maxSystolic}/${stats.maxDiastolic}",
+                                modifier = Modifier.weight(1.25f)
+                            )
+                            StatCard(
+                                title = "정상 달성률",
+                                value = "${stats.normalRatePercent}%",
+                                sub = "주의 ${stats.elevatedCount} · 고혈압 ${elevatedAndHighCount}건",
+                                modifier = Modifier.weight(0.95f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StatCard(
+                                title = "평균 맥박",
+                                value = stats.avgPulse?.let { "$it bpm" } ?: "-",
+                                sub = "기준: 안정 시 60~100 bpm",
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatCard(
+                                title = "맥압(PP) / MAP",
+                                value = "${stats.avgPulsePressure} / ${stats.avgMap}",
+                                sub = if (stats.avgPulsePressure >= 60) {
+                                    "맥압 60 이상 · 혈관 탄성 주의"
+                                } else {
+                                    "mmHg · 혈류 지표 양호"
+                                },
+                                modifier = Modifier.weight(1.2f)
+                            )
+                        }
+
+                        if (stats.morningSurgeDetected) {
+                            Surface(
+                                color = BpElevatedBg,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BpElevatedFg.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.WbSunny,
+                                        contentDescription = null,
+                                        tint = BpElevatedFg,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "아침 혈압 급상승(Morning Surge) 경향 감지",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BpElevatedFg
+                                        )
+                                        Text(
+                                            text = "아침 기상 후 평균 수축기 혈압이 저녁 취침 전보다 15mmHg 이상 높게 기록되었습니다. 기상 직후 급격한 활동을 피하고 진료 시 상담해 보세요.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = BpElevatedFg
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             // Trend Chart
             item(key = "chart") {
-                BpTrendChart(records = records)
+                BpTrendChart(
+                    records = filteredRecords,
+                    periodLabel = periodChartLabel
+                )
             }
 
-            // Low-latency Quick Tip card (gemini-3.5-flash-lite + ThinkingLevel.MINIMAL)
+            // Low-latency Quick Tip card
             item(key = "quick_tip") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -214,7 +299,7 @@ fun AnalysisScreen(viewModel: BpViewModel) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "쥐룡 AI 혈압 정밀 분석",
+                            text = "쥐룡 AI 혈압 정밀 분석 ($periodChartLabel)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -244,7 +329,7 @@ fun AnalysisScreen(viewModel: BpViewModel) {
                         }
                         Text(
                             text = when (selectedMode) {
-                                AnalysisMode.STANDARD -> "최근 혈압 추세와 위험도를 빠르게 구조화해 요약합니다."
+                                AnalysisMode.STANDARD -> "선택한 기간의 혈압 추세, 맥압(PP), 위험도를 빠르게 구조화해 요약합니다."
                                 AnalysisMode.THINKING -> "고급 추론(High Thinking) 모드로 시간대별 변동성과 생활 패턴을 깊이 분석합니다."
                                 AnalysisMode.GROUNDED -> "Google 검색을 통해 최신 혈압 관리 가이드라인과 출처 링크를 함께 제공합니다."
                             },
@@ -254,7 +339,7 @@ fun AnalysisScreen(viewModel: BpViewModel) {
 
                         Button(
                             onClick = viewModel::runBloodPressureAnalysis,
-                            enabled = records.isNotEmpty() && runState !is AnalysisRunState.Loading,
+                            enabled = filteredRecords.isNotEmpty() && runState !is AnalysisRunState.Loading,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -393,7 +478,7 @@ fun AnalysisScreen(viewModel: BpViewModel) {
                 }
             }
 
-            // Saved AI Analyses from Firestore
+            // Saved AI Analyses
             item(key = "saved_analyses_title") {
                 Text(
                     text = "저장된 AI 분석 이력",
@@ -468,6 +553,7 @@ private fun StatCard(
                 style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
                 fontWeight = FontWeight.Bold
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = sub,
                 style = MaterialTheme.typography.labelSmall,

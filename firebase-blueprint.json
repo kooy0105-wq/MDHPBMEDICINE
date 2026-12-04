@@ -33,6 +33,16 @@
           ],
           "description": "Measurement timing label."
         },
+        "arm": {
+          "type": "string",
+          "enum": ["LEFT", "RIGHT"],
+          "description": "Optional arm measured (LEFT or RIGHT)."
+        },
+        "posture": {
+          "type": "string",
+          "enum": ["SITTING", "LYING"],
+          "description": "Optional posture during measurement (SITTING or LYING)."
+        },
         "memo": {
           "type": "string",
           "description": "Optional user note up to 200 characters."
@@ -89,7 +99,7 @@
         },
         "riskLevel": {
           "type": "string",
-          "enum": ["low", "normal", "elevated", "high"],
+          "enum": ["low", "normal", "elevated", "stage_1", "stage_2", "crisis", "high"],
           "description": "Reference blood pressure risk classification."
         },
         "advice": {

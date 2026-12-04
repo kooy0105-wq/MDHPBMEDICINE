@@ -85,8 +85,11 @@ class AiRepository {
     private val analysisSchema = Schema.obj(
         mapOf(
             "summary" to Schema.string("혈압 기록 전반에 대한 한두 문장 핵심 요약 (한국어)"),
-            "riskLevel" to Schema.enumeration(listOf("low", "normal", "elevated", "high"), "전반적 참고 구간"),
-            "advice" to Schema.string("시간대별 변동, 생활 습관 팁, 측정 주의사항 및 의료진 상담 안내를 포함한 상세 분석 (한국어)")
+            "riskLevel" to Schema.enumeration(
+                listOf("low", "normal", "elevated", "stage_1", "stage_2", "crisis"),
+                "대한고혈압학회/AHA 기준 참고 구간"
+            ),
+            "advice" to Schema.string("아침 혈압 변동성, 맥압(PP)·평균동맥압(MAP), DASH 식단·유산소 운동 팁 및 의료진 상담 안내를 포함한 상세 분석 (한국어)")
         )
     )
 
@@ -209,11 +212,18 @@ class AiRepository {
             }
 
             val obj = JSONObject(extractJsonObject(rawJson))
-            val sys = obj.optInt("systolic", 0).takeIf { it in 40..300 }
-            val dia = obj.optInt("diastolic", 0).takeIf { it in 20..200 }
-            val pulse = obj.optInt("pulse", 0).takeIf { it in 30..250 }
+            val rawSys = obj.optInt("systolic", 0)
+            val rawDia = obj.optInt("diastolic", 0)
+            val sys = rawSys.takeIf { it in 50..280 }
+            val dia = rawDia.takeIf { it in 30..180 }
+            val pulse = obj.optInt("pulse", 0).takeIf { it in 30..240 }
             val confidence = obj.optString("confidence", "low")
-            val notes = obj.optString("notes", "사진 판독을 완료했습니다.")
+            val baseNotes = obj.optString("notes", "사진 판독을 완료했습니다.")
+            val notes = if (sys != null && dia != null && sys <= dia) {
+                "$baseNotes (주의: 수축기 수치가 이완기보다 낮게 판독되었습니다. 아래 '수축기↔이완기 교정' 버튼으로 확인해 주세요.)"
+            } else {
+                baseNotes
+            }
             Result.success(
                 ExtractedBpReading(
                     systolic = sys,
@@ -282,7 +292,9 @@ class AiRepository {
         val statsSummary = stats?.let {
             "총 ${it.count}건 | 평균 ${it.avgSystolic}/${it.avgDiastolic} mmHg" +
                 (it.avgPulse?.let { p -> " | 평균 맥박 ${p}bpm" } ?: "") +
-                " | 수축기 ${it.minSystolic}~${it.maxSystolic}, 이완기 ${it.minDiastolic}~${it.maxDiastolic}"
+                " | 평균 맥압(PP) ${it.avgPulsePressure}mmHg | 평균동맥압(MAP) ${it.avgMap}mmHg" +
+                " | 수축기 ${it.minSystolic}~${it.maxSystolic}, 이완기 ${it.minDiastolic}~${it.maxDiastolic}" +
+                if (it.morningSurgeDetected) " | 아침 혈압 상승(Morning Surge) 경향 감지" else ""
         } ?: ""
 
         val defaultRisk = stats?.let { BpCategory.evaluate(it.avgSystolic, it.avgDiastolic).riskKey } ?: "normal"

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiRepository
 import com.example.data.AnalysisMode
+import com.example.data.AnalysisPeriod
 import com.example.data.AnalysisResult
 import com.example.data.BpAiAnalysis
 import com.example.data.BpRecord
@@ -14,8 +15,13 @@ import com.example.data.ClipboardFilterMode
 import com.example.data.CoachMessage
 import com.example.data.ExtractedBpReading
 import com.example.data.MeasureTimeOptions
+import com.example.data.MeasurementArm
+import com.example.data.MeasurementPosture
 import com.example.data.StudioAspectRatio
 import com.example.data.UiState
+import com.example.data.exportRecordsToJson
+import com.example.data.filterRecordsByPeriod
+import com.example.data.parseRecordsFromBackupJson
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +42,11 @@ sealed interface ScanUiState {
         val preview: Bitmap?,
         val source: String
     ) : ScanUiState
-    data class Error(val message: String, val preview: Bitmap? = null) : ScanUiState
+    data class Error(
+        val message: String,
+        val preview: Bitmap? = null,
+        val source: String = "camera"
+    ) : ScanUiState
 }
 
 sealed interface AnalysisRunState {
@@ -57,6 +67,8 @@ data class BpFormState(
     val systolic: String = "",
     val diastolic: String = "",
     val pulse: String = "",
+    val arm: MeasurementArm = MeasurementArm.LEFT,
+    val posture: MeasurementPosture = MeasurementPosture.SITTING,
     val measureTime: String = MeasureTimeOptions.first(),
     val memo: String = "",
     val source: String = "manual",
@@ -66,7 +78,8 @@ data class BpFormState(
 class BpViewModel(
     private val bpRepository: BpRepository,
     private val aiRepository: AiRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    val isGuestMode: Boolean
 ) : ViewModel() {
 
     val recordsState: StateFlow<UiState<List<BpRecord>>> = bpRepository.observeRecords(currentUserId)
@@ -123,8 +136,11 @@ class BpViewModel(
     private val _formState = MutableStateFlow(BpFormState())
     val formState: StateFlow<BpFormState> = _formState.asStateFlow()
 
-    private val _clipboardFilter = MutableStateFlow(ClipboardFilterMode.ALL)
+    private val _clipboardFilter = MutableStateFlow(ClipboardFilterMode.HOSPITAL_REPORT)
     val clipboardFilter: StateFlow<ClipboardFilterMode> = _clipboardFilter.asStateFlow()
+
+    private val _selectedPeriod = MutableStateFlow(AnalysisPeriod.DAYS_14)
+    val selectedPeriod: StateFlow<AnalysisPeriod> = _selectedPeriod.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -179,6 +195,19 @@ class BpViewModel(
         _formState.update { it.copy(pulse = value.filter { c -> c.isDigit() }.take(3)) }
     }
 
+    fun swapFormSystolicDiastolic() {
+        _formState.update { it.copy(systolic = it.diastolic, diastolic = it.systolic) }
+        showMessage("수축기와 이완기 수치를 맞바꾸었습니다.")
+    }
+
+    fun updateArm(arm: MeasurementArm) {
+        _formState.update { it.copy(arm = arm) }
+    }
+
+    fun updatePosture(posture: MeasurementPosture) {
+        _formState.update { it.copy(posture = posture) }
+    }
+
     fun updateMeasureTime(value: String) {
         _formState.update { it.copy(measureTime = value) }
     }
@@ -189,12 +218,20 @@ class BpViewModel(
 
     fun clearForm() {
         _formState.update {
-            BpFormState(measureTime = it.measureTime)
+            BpFormState(
+                arm = it.arm,
+                posture = it.posture,
+                measureTime = it.measureTime
+            )
         }
     }
 
     fun setClipboardFilter(mode: ClipboardFilterMode) {
         _clipboardFilter.value = mode
+    }
+
+    fun selectAnalysisPeriod(period: AnalysisPeriod) {
+        _selectedPeriod.value = period
     }
 
     fun saveFormRecord() {
@@ -207,12 +244,16 @@ class BpViewModel(
             showMessage("수축기(최고)와 이완기(최저) 혈압을 모두 입력해 주세요.")
             return
         }
-        if (sys !in 40..300 || dia !in 20..200) {
-            showMessage("혈압 수치는 수축기 40~300, 이완기 20~200 범위로 입력해 주세요.")
+        if (sys !in 50..280 || dia !in 30..180) {
+            showMessage("혈압 수치는 수축기 50~280, 이완기 30~180 범위로 입력해 주세요.")
             return
         }
-        if (current.pulse.isNotBlank() && (pulse == null || pulse !in 30..250)) {
-            showMessage("맥박은 30~250 bpm 범위로 입력해 주세요.")
+        if (sys <= dia) {
+            showMessage("수축기 혈압은 이완기 혈압보다 높아야 합니다. '바꾸기' 버튼으로 교정해 주세요.")
+            return
+        }
+        if (current.pulse.isNotBlank() && (pulse == null || pulse !in 30..240)) {
+            showMessage("맥박은 30~240 bpm 범위로 입력해 주세요.")
             return
         }
 
@@ -222,6 +263,8 @@ class BpViewModel(
                 systolic = sys,
                 diastolic = dia,
                 pulse = pulse,
+                arm = current.arm.code,
+                posture = current.posture.code,
                 measureTime = current.measureTime,
                 memo = current.memo,
                 source = current.source
@@ -229,7 +272,10 @@ class BpViewModel(
             _formState.update { it.copy(isSaving = false) }
             result.onSuccess {
                 clearForm()
-                showMessage("혈압 기록이 클라우드에 저장되었습니다!")
+                showMessage(
+                    if (isGuestMode) "혈압 기록이 기기에 안전하게 저장되었습니다!"
+                    else "혈압 기록이 클라우드에 동기화되었습니다!"
+                )
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "혈압 기록 저장에 실패했습니다.")
             }
@@ -254,6 +300,32 @@ class BpViewModel(
         }
     }
 
+    // --- JSON Backup Export & Import ---
+
+    fun buildBackupJson(): String? {
+        val records = (recordsState.value as? UiState.Success)?.data.orEmpty()
+        if (records.isEmpty()) return null
+        return exportRecordsToJson(records)
+    }
+
+    fun importBackupJson(jsonText: String) {
+        viewModelScope.launch {
+            parseRecordsFromBackupJson(jsonText)
+                .onSuccess { parsed ->
+                    if (parsed.isEmpty()) {
+                        showMessage("가져올 유효한 혈압 기록이 파일에 없습니다.")
+                        return@onSuccess
+                    }
+                    bpRepository.importRecords(parsed)
+                        .onSuccess { count -> showMessage("JSON 백업에서 ${count}건의 혈압 기록을 복원했습니다.") }
+                        .onFailure { err -> showMessage(err.localizedMessage ?: "백업 복원에 실패했습니다.") }
+                }
+                .onFailure {
+                    showMessage("올바른 JSON 백업 파일 형식이 아닙니다.")
+                }
+        }
+    }
+
     // --- Camera / Photo Vision OCR ---
 
     fun scanBpPhoto(bitmap: Bitmap, source: String) {
@@ -265,45 +337,70 @@ class BpViewModel(
                 }
                 .onFailure { err ->
                     _scanState.value = ScanUiState.Error(
-                        message = err.localizedMessage ?: "사진에서 혈압 수치를 읽지 못했습니다.",
-                        preview = bitmap
+                        message = err.localizedMessage ?: "사진에서 혈압 수치를 읽지 못했습니다. 사진을 보며 아래에서 직접 입력할 수 있습니다.",
+                        preview = bitmap,
+                        source = source
                     )
                 }
         }
     }
 
-    fun applyScanToForm(reading: ExtractedBpReading, source: String) {
+    fun applyValuesToForm(systolic: String, diastolic: String, pulse: String, source: String) {
         _formState.update {
             it.copy(
-                systolic = reading.systolic?.toString() ?: it.systolic,
-                diastolic = reading.diastolic?.toString() ?: it.diastolic,
-                pulse = reading.pulse?.toString() ?: it.pulse,
-                memo = if (it.memo.isBlank()) "카메라 자동 판독" else it.memo,
+                systolic = systolic.filter { c -> c.isDigit() }.take(3),
+                diastolic = diastolic.filter { c -> c.isDigit() }.take(3),
+                pulse = pulse.filter { c -> c.isDigit() }.take(3),
+                memo = if (it.memo.isBlank()) "카메라 스캔 확인 완료" else it.memo,
                 source = source
             )
         }
-        showMessage("판독된 혈압 수치를 입력칸에 채웠습니다.")
+        showMessage("확인된 혈압 수치를 입력칸에 채웠습니다.")
     }
 
-    fun saveScannedReadingDirectly(reading: ExtractedBpReading, source: String, onSaved: () -> Unit) {
-        val sys = reading.systolic
-        val dia = reading.diastolic
+    fun saveReviewedScanValues(
+        systolicStr: String,
+        diastolicStr: String,
+        pulseStr: String,
+        source: String,
+        onSaved: () -> Unit
+    ) {
+        val sys = systolicStr.toIntOrNull()
+        val dia = diastolicStr.toIntOrNull()
+        val pulse = pulseStr.toIntOrNull()
+
         if (sys == null || dia == null) {
-            showMessage("수축기/이완기 수치가 모두 판독되지 않아 입력칸에서 확인해 주세요.")
+            showMessage("수축기와 이완기 수치를 모두 입력해 주세요.")
             return
         }
+        if (sys !in 50..280 || dia !in 30..180) {
+            showMessage("수축기 50~280, 이완기 30~180 범위로 입력해 주세요.")
+            return
+        }
+        if (sys <= dia) {
+            showMessage("수축기가 이완기보다 높아야 합니다. '교정' 버튼으로 값을 바꿔주세요.")
+            return
+        }
+        if (pulseStr.isNotBlank() && (pulse == null || pulse !in 30..240)) {
+            showMessage("맥박은 30~240 bpm 범위로 입력해 주세요.")
+            return
+        }
+
         viewModelScope.launch {
+            val form = _formState.value
             val result = bpRepository.addRecord(
                 systolic = sys,
                 diastolic = dia,
-                pulse = reading.pulse,
-                measureTime = _formState.value.measureTime,
-                memo = if (source == "camera") "카메라 스캔 자동 기록" else "사진 분석 자동 기록",
+                pulse = pulse,
+                arm = form.arm.code,
+                posture = form.posture.code,
+                measureTime = form.measureTime,
+                memo = if (source == "camera") "카메라 스캔 기록" else "사진 판독 기록",
                 source = source
             )
             result.onSuccess {
                 _scanState.value = ScanUiState.Idle
-                showMessage("스캔된 혈압(${sys}/${dia} mmHg)이 저장되었습니다!")
+                showMessage("혈압(${sys}/${dia} mmHg)이 저장되었습니다!")
                 onSaved()
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "스캔 기록 저장에 실패했습니다.")
@@ -333,15 +430,16 @@ class BpViewModel(
     }
 
     fun runBloodPressureAnalysis() {
-        val records = (recordsState.value as? UiState.Success)?.data.orEmpty()
-        if (records.isEmpty()) {
-            showMessage("분석할 혈압 기록을 먼저 1건 이상 저장해 주세요.")
+        val allRecords = (recordsState.value as? UiState.Success)?.data.orEmpty()
+        val targetRecords = filterRecordsByPeriod(allRecords, _selectedPeriod.value)
+        if (targetRecords.isEmpty()) {
+            showMessage("선택한 기간(${_selectedPeriod.value.labelKo})에 분석할 혈압 기록이 없습니다.")
             return
         }
         val mode = _selectedAnalysisMode.value
         viewModelScope.launch {
             _analysisRunState.value = AnalysisRunState.Loading(mode)
-            val result = aiRepository.analyzeBloodPressure(records, mode) { partial ->
+            val result = aiRepository.analyzeBloodPressure(targetRecords, mode) { partial ->
                 _analysisRunState.value = AnalysisRunState.Loading(mode, partial)
             }
             result.onSuccess { analysis ->
@@ -350,7 +448,7 @@ class BpViewModel(
                     summary = analysis.summary,
                     riskLevel = analysis.riskLevel,
                     advice = analysis.advice,
-                    recordCount = records.size,
+                    recordCount = targetRecords.size,
                     mode = mode.id
                 )
             }.onFailure { err ->

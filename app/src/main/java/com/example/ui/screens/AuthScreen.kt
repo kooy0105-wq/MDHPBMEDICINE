@@ -28,8 +28,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,7 +62,8 @@ import com.example.ui.theme.VerdigrisPrimary
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onGuestStart: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -201,17 +204,29 @@ fun AuthScreen(
             if (errorMessage != null) {
                 Surface(
                     color = Color(0xFFFEE2E2),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
                 ) {
-                    Text(
-                        text = errorMessage!!,
-                        color = Color(0xFF991B1B),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = errorMessage!!,
+                            color = Color(0xFF991B1B),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            onClick = onGuestStart,
+                            modifier = Modifier.testTag("error_fallback_guest_button")
+                        ) {
+                            Text(
+                                text = "로컬 안전 모드로 바로 시작하기 →",
+                                color = VerdigrisPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -228,7 +243,7 @@ fun AuthScreen(
                         },
                         onAuthError = { msg ->
                             isLoading = false
-                            errorMessage = msg
+                            errorMessage = "$msg\nGoogle 계정이 없거나 미리보기 환경이라면 아래 게스트 모드로 즉시 기록할 수 있습니다."
                         },
                         scope = scope,
                         onAuthCancelled = {
@@ -265,6 +280,23 @@ fun AuthScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onGuestStart,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("guest_start_button")
+            ) {
+                Text(
+                    text = "계정 없이 기기에 바로 기록하기 (게스트 모드)",
+                    color = VerdigrisPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

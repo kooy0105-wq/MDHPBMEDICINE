@@ -35,8 +35,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +57,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.AiRepository
 import com.example.data.BpRepository
+import com.example.data.GUEST_USER_ID
+import com.example.data.LocalBpStore
 import com.example.firebase.authStateFlow
 import com.example.firebase.configureAppCheck
 import com.example.firebase.signOutUser
@@ -109,27 +113,67 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
+    val context = LocalContext.current
+    val localStore = remember(context) { LocalBpStore(context) }
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
+    var guestModeActive by remember { mutableStateOf(localStore.isGuestModeEnabled()) }
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            MainAppShell(currentUserId = user.uid)
+    val user = currentUser
+    when {
+        user != null -> {
+            LaunchedEffect(user.uid) {
+                if (guestModeActive) {
+                    localStore.setGuestModeEnabled(false)
+                    guestModeActive = false
+                }
+            }
+            key(user.uid) {
+                MainAppShell(
+                    currentUserId = user.uid,
+                    isGuestMode = false,
+                    onExitSession = {}
+                )
+            }
+        }
+
+        guestModeActive -> {
+            key(GUEST_USER_ID) {
+                MainAppShell(
+                    currentUserId = GUEST_USER_ID,
+                    isGuestMode = true,
+                    onExitSession = {
+                        localStore.setGuestModeEnabled(false)
+                        guestModeActive = false
+                    }
+                )
+            }
+        }
+
+        else -> {
+            AuthScreen(
+                onAuthSuccess = {},
+                onGuestStart = {
+                    localStore.setGuestModeEnabled(true)
+                    guestModeActive = true
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun MainAppShell(currentUserId: String) {
+private fun MainAppShell(
+    currentUserId: String,
+    isGuestMode: Boolean,
+    onExitSession: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: BpViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_$isGuestMode",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -137,10 +181,16 @@ private fun MainAppShell(currentUserId: String) {
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
+                val localStore = LocalBpStore(app)
                 BpViewModel(
-                    bpRepository = BpRepository(db),
+                    bpRepository = BpRepository(
+                        db = db,
+                        localStore = localStore,
+                        isGuestMode = isGuestMode
+                    ),
                     aiRepository = AiRepository(),
-                    currentUserId = currentUserId
+                    currentUserId = currentUserId,
+                    isGuestMode = isGuestMode
                 )
             }
         }
@@ -234,7 +284,11 @@ private fun MainAppShell(currentUserId: String) {
                                 viewModel = viewModel,
                                 onNavigateToCamera = { navigateToTab(ROUTE_CAMERA) },
                                 onSignOutClick = {
-                                    signOutUser(credentialManager, scope)
+                                    if (isGuestMode) {
+                                        onExitSession()
+                                    } else {
+                                        signOutUser(credentialManager, scope)
+                                    }
                                 }
                             )
                         }

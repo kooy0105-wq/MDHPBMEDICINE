@@ -3,10 +3,15 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +30,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,16 +72,23 @@ import com.example.data.BpCategory
 import com.example.data.BpRecord
 import com.example.data.ClipboardFilterMode
 import com.example.data.MeasureTimeOptions
+import com.example.data.MeasurementArm
+import com.example.data.MeasurementPosture
 import com.example.data.UiState
+import com.example.data.currentDateKeyAndDisplayTime
 import com.example.data.formatRecordsForClipboard
 import com.example.data.formatSingleRecordForClipboard
 import com.example.ui.components.BpStatusBadge
 import com.example.ui.components.MedicalDisclaimerCard
 import com.example.ui.components.RatDragonHeroBanner
+import com.example.ui.theme.BpHighBg
+import com.example.ui.theme.BpHighFg
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.VerdigrisPrimary
 import com.example.viewmodel.BpViewModel
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TrackerScreen(
     viewModel: BpViewModel,
@@ -88,11 +104,21 @@ fun TrackerScreen(
     var showDeleteAllDialog by remember { mutableStateOf(false) }
 
     val records = (recordsState as? UiState.Success)?.data.orEmpty()
-    val liveCategory = remember(formState.systolic, formState.diastolic) {
-        val sys = formState.systolic.toIntOrNull()
-        val dia = formState.diastolic.toIntOrNull()
-        if (sys != null && dia != null && sys in 40..300 && dia in 20..200) {
-            BpCategory.evaluate(sys, dia)
+    val sysVal = formState.systolic.toIntOrNull()
+    val diaVal = formState.diastolic.toIntOrNull()
+    val isInvertedValues = sysVal != null && diaVal != null && sysVal <= diaVal
+    val liveCategory = remember(sysVal, diaVal) {
+        if (sysVal != null && diaVal != null && sysVal in 50..280 && diaVal in 30..180 && sysVal > diaVal) {
+            BpCategory.evaluate(sysVal, diaVal)
+        } else {
+            null
+        }
+    }
+    val livePpMap = remember(sysVal, diaVal) {
+        if (sysVal != null && diaVal != null && sysVal > diaVal) {
+            val pp = sysVal - diaVal
+            val map = (diaVal + pp / 3.0).roundToInt()
+            pp to map
         } else {
             null
         }
@@ -100,6 +126,41 @@ fun TrackerScreen(
 
     val clipboardPreviewText = remember(records, clipboardFilter) {
         formatRecordsForClipboard(records, clipboardFilter)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val json = viewModel.buildBackupJson()
+        if (json == null) {
+            viewModel.showMessage("내보낼 혈압 기록이 없습니다.")
+            return@rememberLauncherForActivityResult
+        }
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("파일을 열 수 없습니다.")
+        }.onSuccess {
+            viewModel.showMessage("JSON 백업 파일이 저장되었습니다.")
+        }.onFailure { err ->
+            viewModel.showMessage("백업 저장 실패: ${err.localizedMessage ?: "파일 오류"}")
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("파일을 읽을 수 없습니다.")
+        }.onSuccess { jsonText ->
+            viewModel.importBackupJson(jsonText)
+        }.onFailure { err ->
+            viewModel.showMessage("백업 파일 읽기 실패: ${err.localizedMessage ?: "파일 오류"}")
+        }
     }
 
     fun copyToClipboard(label: String, text: String, successMsg: String) {
@@ -151,6 +212,7 @@ fun TrackerScreen(
                 RatDragonHeroBanner(
                     latestRecord = records.firstOrNull(),
                     totalCount = records.size,
+                    isGuestMode = viewModel.isGuestMode,
                     onQuickCameraClick = onNavigateToCamera,
                     onSignOutClick = onSignOutClick
                 )
@@ -192,6 +254,7 @@ fun TrackerScreen(
                                 placeholder = { Text("120") },
                                 suffix = { Text("mmHg", style = MaterialTheme.typography.labelSmall) },
                                 singleLine = true,
+                                isError = isInvertedValues,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier
                                     .weight(1f)
@@ -204,6 +267,7 @@ fun TrackerScreen(
                                 placeholder = { Text("80") },
                                 suffix = { Text("mmHg", style = MaterialTheme.typography.labelSmall) },
                                 singleLine = true,
+                                isError = isInvertedValues,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier
                                     .weight(1f)
@@ -221,6 +285,118 @@ fun TrackerScreen(
                                     .weight(1f)
                                     .testTag("pulse_input")
                             )
+                        }
+
+                        if (isInvertedValues) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "수축기가 이완기보다 낮습니다.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = viewModel::swapFormSystolicDiastolic,
+                                        modifier = Modifier.testTag("swap_form_bp_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SwapHoriz,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("교정하기", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        } else if (livePpMap != null) {
+                            val (pp, map) = livePpMap
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "맥압(PP) $pp mmHg · 평균동맥압(MAP) $map mmHg",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (pp >= 60) {
+                                        Text(
+                                            text = "맥압 넓음",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (liveCategory == BpCategory.CRISIS) {
+                            Surface(
+                                color = BpHighBg,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BpHighFg.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Warning,
+                                        contentDescription = null,
+                                        tint = BpHighFg,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "고혈압 위기 구간(180/120 초과)입니다. 5분간 안정을 취한 뒤 재측정하시고, 높은 수치가 지속되거나 흉통·호흡곤란·어지럼증이 있다면 즉시 진료를 받으세요.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = BpHighFg
+                                    )
+                                }
+                            }
+                        }
+
+                        // Measurement arm & posture chips
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MeasurementArm.entries.forEach { armOption ->
+                                FilterChip(
+                                    selected = formState.arm == armOption,
+                                    onClick = { viewModel.updateArm(armOption) },
+                                    label = { Text(armOption.labelKo) },
+                                    modifier = Modifier.testTag("arm_chip_${armOption.code.lowercase()}")
+                                )
+                            }
+                            MeasurementPosture.entries.forEach { postureOption ->
+                                FilterChip(
+                                    selected = formState.posture == postureOption,
+                                    onClick = { viewModel.updatePosture(postureOption) },
+                                    label = { Text(postureOption.labelKo) },
+                                    modifier = Modifier.testTag("posture_chip_${postureOption.code.lowercase()}")
+                                )
+                            }
                         }
 
                         ExposedDropdownMenuBox(
@@ -260,7 +436,7 @@ fun TrackerScreen(
                             value = formState.memo,
                             onValueChange = viewModel::updateMemo,
                             label = { Text("특이사항 메모 (선택)") },
-                            placeholder = { Text("예: 왼팔 측정, 컨디션 양호") },
+                            placeholder = { Text("예: 혈압약 복용 후, 컨디션 양호") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -307,7 +483,7 @@ fun TrackerScreen(
                 }
             }
 
-            // 2. Clipboard copy preview card
+            // 2. Hospital-ready clipboard report & JSON backup card
             item(key = "clipboard_card") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -320,13 +496,13 @@ fun TrackerScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "클립보드 복사 미리보기",
+                            text = "병원 제출용 리포트 · 클립보드 복사",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ClipboardFilterMode.entries.forEach { mode ->
                                 FilterChip(
@@ -334,11 +510,7 @@ fun TrackerScreen(
                                     onClick = { viewModel.setClipboardFilter(mode) },
                                     label = {
                                         Text(
-                                            text = when (mode) {
-                                                ClipboardFilterMode.ALL -> "전체"
-                                                ClipboardFilterMode.TODAY -> "오늘만"
-                                                ClipboardFilterMode.LATEST -> "최근 1건"
-                                            },
+                                            text = mode.labelKo,
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     },
@@ -355,7 +527,7 @@ fun TrackerScreen(
                         ) {
                             Text(
                                 text = clipboardPreviewText.ifBlank {
-                                    "저장된 혈압 기록이 여기에 자동으로 정리됩니다."
+                                    "저장된 혈압 기록이 병원 진료용 리포트 형식으로 자동 정리됩니다."
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -366,9 +538,9 @@ fun TrackerScreen(
                         Button(
                             onClick = {
                                 copyToClipboard(
-                                    label = "쥐룡 혈압 기록",
+                                    label = "쥐룡 혈압 리포트",
                                     text = clipboardPreviewText,
-                                    successMsg = "클립보드에 복사 완료! 원하는 곳에 붙여넣으세요."
+                                    successMsg = "클립보드에 복사 완료! 카카오톡·메모·진료 기록에 붙여넣으세요."
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -382,7 +554,46 @@ fun TrackerScreen(
                         ) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("클립보드에 복사하기")
+                            Text("리포트 클립보드에 복사하기")
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (records.isEmpty()) {
+                                        viewModel.showMessage("내보낼 혈압 기록이 없습니다.")
+                                    } else {
+                                        val dateKey = currentDateKeyAndDisplayTime().first
+                                        exportBackupLauncher.launch("mdhpb_backup_$dateKey.json")
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_json_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("JSON 백업", style = MaterialTheme.typography.labelLarge)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("import_json_backup_button")
+                            ) {
+                                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("JSON 복원", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -531,9 +742,14 @@ private fun BpRecordItemCard(
                     else -> "직접 입력"
                 }
                 Text(
-                    text = "${record.displayTime} · ${record.measureTime} · $pulseLabel · $sourceLabel",
+                    text = "${record.displayTime} · ${record.measureTime} (${record.armEnum.labelKo}·${record.postureEnum.labelKo})",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "$pulseLabel · PP ${record.pulsePressure} · MAP ${record.meanArterialPressure} · $sourceLabel",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    color = VerdigrisPrimary
                 )
                 if (record.memo.isNotBlank()) {
                     Text(

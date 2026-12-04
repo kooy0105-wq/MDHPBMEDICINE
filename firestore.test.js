@@ -45,6 +45,8 @@ function validBpPayload(uid, overrides = {}) {
     systolic: 122,
     diastolic: 78,
     pulse: 72,
+    arm: "LEFT",
+    posture: "SITTING",
     measureTime: "아침 기상 후",
     memo: "왼팔 측정, 컨디션 양호",
     dateKey: "2026-12-04",
@@ -64,17 +66,19 @@ test("Unauthenticated user cannot read or write blood pressure records", async (
   );
 });
 
-test("Owner can create, list, partially update, and delete valid BpRecord (with and without pulse)", async () => {
+test("Owner can create, list, partially update, and delete valid BpRecord (including arm/posture and sys > dia check)", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const col = aliceDb.collection("users").doc(ALICE_UID).collection("bp_records");
 
-  // Create with pulse
+  // Create with pulse, arm, posture
   await assertSucceeds(col.doc("rec_1").set(validBpPayload(ALICE_UID)));
 
-  // Create without optional pulse (matching Kotlin null-filtered map)
-  const noPulse = validBpPayload(ALICE_UID, { source: "camera" });
-  delete noPulse.pulse;
-  await assertSucceeds(col.doc("rec_2").set(noPulse));
+  // Create without optional pulse/arm/posture (backward compatible)
+  const minimal = validBpPayload(ALICE_UID, { source: "camera" });
+  delete minimal.pulse;
+  delete minimal.arm;
+  delete minimal.posture;
+  await assertSucceeds(col.doc("rec_2").set(minimal));
 
   // List query matching Kotlin observeRecords()
   await assertSucceeds(col.orderBy("createdAt", "desc").get());
@@ -84,10 +88,15 @@ test("Owner can create, list, partially update, and delete valid BpRecord (with 
     col.doc("rec_1").update({
       systolic: 118,
       diastolic: 76,
+      arm: "RIGHT",
+      posture: "LYING",
       memo: "재측정 완료",
       updatedAt: new Date(Date.now() - 500),
     })
   );
+
+  // Reject inverted systolic <= diastolic
+  await assertFails(col.doc("rec_inverted").set(validBpPayload(ALICE_UID, { systolic: 80, diastolic: 120 })));
 
   // Reject immutable createdAt mutation
   await assertFails(
@@ -122,7 +131,7 @@ test("Cross-user access to bp_records, ai_analyses, and chat_messages is denied"
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("bp_records").doc("hijack").set(validBpPayload(ALICE_UID)));
 });
 
-test("Owner can create, list, and delete immutable ai_analyses and chat_messages", async () => {
+test("Owner can create, list, and delete immutable ai_analyses (with stage_1/stage_2/crisis) and chat_messages", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const now = new Date(Date.now() - 1000);
 
@@ -130,9 +139,9 @@ test("Owner can create, list, and delete immutable ai_analyses and chat_messages
   await assertSucceeds(
     analysisRef.set({
       userId: ALICE_UID,
-      summary: "최근 평균 혈압이 안정 범위입니다.",
-      riskLevel: "normal",
-      advice: "규칙적인 아침 측정을 이어가세요.",
+      summary: "최근 평균 혈압이 고혈압 1기 범위입니다.",
+      riskLevel: "stage_1",
+      advice: "저염식과 아침 규칙 측정을 이어가세요.",
       recordCount: 5,
       mode: "thinking",
       createdAt: now,
