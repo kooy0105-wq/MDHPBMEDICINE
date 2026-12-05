@@ -11,11 +11,16 @@ import org.json.JSONObject
 import java.util.Date
 import java.util.UUID
 
+import com.example.ppg.PpgCalibration
+
 private const val PREFS_NAME = "mdhpb_local_store_v1"
 private const val KEY_GUEST_MODE = "guest_mode_enabled"
 private const val KEY_RECORDS = "local_bp_records_json"
 private const val KEY_ANALYSES = "local_ai_analyses_json"
 private const val KEY_CHATS = "local_chat_messages_json"
+private const val KEY_PPG_CAL_SYS = "ppg_cal_sys"
+private const val KEY_PPG_CAL_DIA = "ppg_cal_dia"
+private const val KEY_PPG_CAL_PULSE = "ppg_cal_pulse"
 private const val TAG = "LocalBpStore"
 
 class LocalBpStore(context: Context) {
@@ -34,6 +39,25 @@ class LocalBpStore(context: Context) {
 
     fun setGuestModeEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_GUEST_MODE, enabled).apply()
+    }
+
+    fun getPpgCalibration(): PpgCalibration {
+        val sys = prefs.getInt(KEY_PPG_CAL_SYS, 120).coerceIn(70, 220)
+        val dia = prefs.getInt(KEY_PPG_CAL_DIA, 80).coerceIn(40, 140)
+        val pulse = prefs.getInt(KEY_PPG_CAL_PULSE, 72).coerceIn(40, 150)
+        return PpgCalibration(
+            refSystolic = sys,
+            refDiastolic = minOf(dia, sys - 10),
+            refPulse = pulse
+        )
+    }
+
+    fun savePpgCalibration(calibration: PpgCalibration) {
+        prefs.edit()
+            .putInt(KEY_PPG_CAL_SYS, calibration.refSystolic)
+            .putInt(KEY_PPG_CAL_DIA, calibration.refDiastolic)
+            .putInt(KEY_PPG_CAL_PULSE, calibration.refPulse)
+            .apply()
     }
 
     fun addRecord(

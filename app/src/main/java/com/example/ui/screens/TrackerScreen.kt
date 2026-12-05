@@ -74,6 +74,7 @@ import com.example.data.ClipboardFilterMode
 import com.example.data.MeasureTimeOptions
 import com.example.data.MeasurementArm
 import com.example.data.MeasurementPosture
+import com.example.data.PPG_ESTIMATE_TAG
 import com.example.data.UiState
 import com.example.data.currentDateKeyAndDisplayTime
 import com.example.data.formatRecordsForClipboard
@@ -83,6 +84,7 @@ import com.example.ui.components.MedicalDisclaimerCard
 import com.example.ui.components.RatDragonHeroBanner
 import com.example.ui.theme.BpHighBg
 import com.example.ui.theme.BpHighFg
+import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.VerdigrisPrimary
 import com.example.viewmodel.BpViewModel
@@ -726,7 +728,7 @@ private fun BpRecordItemCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${record.systolic} / ${record.diastolic} mmHg",
@@ -735,10 +737,25 @@ private fun BpRecordItemCard(
                     )
                     BpStatusBadge(category = record.category)
                 }
+                if (record.isPpgEstimate) {
+                    Surface(
+                        color = CopperSecondary,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = PPG_ESTIMATE_TAG,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 val pulseLabel = record.pulse?.let { "맥박 ${it} bpm" } ?: "맥박 미입력"
-                val sourceLabel = when (record.source) {
-                    "camera" -> "카메라 스캔"
-                    "photo" -> "사진 분석"
+                val sourceLabel = when {
+                    record.isPpgEstimate -> "손가락 PPG"
+                    record.source == "camera" -> "카메라 스캔"
+                    record.source == "photo" -> "사진 분석"
                     else -> "직접 입력"
                 }
                 Text(

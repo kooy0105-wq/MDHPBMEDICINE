@@ -37,6 +37,12 @@ class BpRepository(
     private val useLocalOnly: Boolean
         get() = isGuestMode || db == null || auth == null
 
+    fun getPpgCalibration(): com.example.ppg.PpgCalibration = localStore.getPpgCalibration()
+
+    fun savePpgCalibration(calibration: com.example.ppg.PpgCalibration) {
+        localStore.savePpgCalibration(calibration)
+    }
+
     private fun requireCloudUserId(): String {
         return auth?.currentUser?.uid
             ?: throw IllegalStateException("Google 로그인 후 클라우드 동기화를 이용할 수 있습니다.")

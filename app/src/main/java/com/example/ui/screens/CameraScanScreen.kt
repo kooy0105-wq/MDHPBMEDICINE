@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -54,11 +55,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,6 +103,12 @@ import kotlin.math.roundToInt
 
 private const val TAG = "CameraScanScreen"
 
+private enum class CameraTabMode(val labelKo: String) {
+    LCD_SCAN("혈압계 액정 스캔"),
+    FINGER_PPG("손가락 PPG 측정")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraScanScreen(
     viewModel: BpViewModel,
@@ -107,6 +118,7 @@ fun CameraScanScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scanState by viewModel.scanState.collectAsStateWithLifecycle()
 
+    var selectedMode by remember { mutableStateOf(CameraTabMode.LCD_SCAN) }
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -149,6 +161,9 @@ fun CameraScanScreen(
     DisposableEffect(lifecycleOwner) {
         onDispose {
             runCatching {
+                boundCamera?.cameraControl?.enableTorch(false)
+            }
+            runCatching {
                 ProcessCameraProvider.getInstance(context).get().unbindAll()
             }
         }
@@ -166,37 +181,113 @@ fun CameraScanScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // 상단 모드 전환 탭 (혈압계 액정 스캔 / 손가락 PPG 측정)
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("camera_mode_segmented_row")
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                CameraTabMode.entries.forEachIndexed { index, mode ->
+                    SegmentedButton(
+                        selected = selectedMode == mode,
+                        onClick = {
+                            if (selectedMode != mode) {
+                                // 모드 전환 전 기존 카메라/플래시 리소스 안전 해제
+                                runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+                                torchEnabled = false
+                                boundCamera = null
+                                imageCapture = null
+                                runCatching {
+                                    ProcessCameraProvider.getInstance(context).get().unbindAll()
+                                }
+                                selectedMode = mode
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = CameraTabMode.entries.size
+                        ),
+                        icon = {
+                            Icon(
+                                imageVector = if (mode == CameraTabMode.LCD_SCAN) {
+                                    Icons.Filled.CameraAlt
+                                } else {
+                                    Icons.Filled.Fingerprint
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("camera_mode_${mode.name.lowercase()}")
+                    ) {
+                        Text(mode.labelKo, maxLines = 1)
+                    }
+                }
+            }
+
+            if (selectedMode == CameraTabMode.FINGER_PPG) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "카메라 혈압계 스캔",
+                        text = "손가락 PPG 광용적맥파 측정",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "혈압계 화면을 촬영하거나 사진을 선택하면 AI 판독 후 바로 확인·수정할 수 있습니다.",
+                        text = "후면 카메라와 플래시에 손가락을 대고 15초간 심박수(BPM)·심박변이도·보정 기반 혈압 추정치를 측정합니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                OutlinedButton(
-                    onClick = launchPhotoPicker,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("pick_bp_photo_button")
-                ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("사진 선택")
-                }
-            }
 
-            when (val state = scanState) {
+                if (!hasCameraPermission) {
+                    CameraPermissionCard(
+                        onRequestPermission = {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        onPickPhoto = {
+                            selectedMode = CameraTabMode.LCD_SCAN
+                            launchPhotoPicker()
+                        },
+                        onManualEntry = onNavigateToTracker
+                    )
+                } else {
+                    PpgMeasureSection(
+                        viewModel = viewModel,
+                        onNavigateToTracker = onNavigateToTracker
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "카메라 혈압계 스캔",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "혈압계 화면을 촬영하거나 사진을 선택하면 AI 판독 후 바로 확인·수정할 수 있습니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = launchPhotoPicker,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("pick_bp_photo_button")
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("사진 선택")
+                    }
+                }
+
+                when (val state = scanState) {
                 is ScanUiState.Idle -> {
                     if (!hasCameraPermission) {
                         CameraPermissionCard(
@@ -509,6 +600,7 @@ fun CameraScanScreen(
                         }
                     }
                 }
+            }
             }
 
             MedicalDisclaimerCard()

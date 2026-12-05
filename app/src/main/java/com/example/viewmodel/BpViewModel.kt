@@ -17,11 +17,14 @@ import com.example.data.ExtractedBpReading
 import com.example.data.MeasureTimeOptions
 import com.example.data.MeasurementArm
 import com.example.data.MeasurementPosture
+import com.example.data.PPG_ESTIMATE_TAG
 import com.example.data.StudioAspectRatio
 import com.example.data.UiState
 import com.example.data.exportRecordsToJson
 import com.example.data.filterRecordsByPeriod
 import com.example.data.parseRecordsFromBackupJson
+import com.example.ppg.PpgCalibration
+import com.example.ppg.PpgMeasurementResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -174,6 +177,9 @@ class BpViewModel(
 
     private val _studioReferenceBitmap = MutableStateFlow<Bitmap?>(null)
     val studioReferenceBitmap: StateFlow<Bitmap?> = _studioReferenceBitmap.asStateFlow()
+
+    private val _ppgCalibration = MutableStateFlow(bpRepository.getPpgCalibration())
+    val ppgCalibration: StateFlow<PpgCalibration> = _ppgCalibration.asStateFlow()
 
     fun consumeSnackbar() {
         _snackbarMessage.value = null
@@ -410,6 +416,60 @@ class BpViewModel(
 
     fun resetScanState() {
         _scanState.value = ScanUiState.Idle
+    }
+
+    // --- Finger PPG Calibration & Saving ---
+
+    fun updatePpgCalibration(sysStr: String, diaStr: String, pulseStr: String): Boolean {
+        val sys = sysStr.toIntOrNull()
+        val dia = diaStr.toIntOrNull()
+        val pulse = pulseStr.toIntOrNull() ?: 72
+        if (sys == null || dia == null || sys !in 70..220 || dia !in 40..140 || sys <= dia) {
+            showMessage("보정 혈압은 수축기 70~220, 이완기 40~140(수축기 > 이완기) 범위로 입력해 주세요.")
+            return false
+        }
+        val safePulse = pulse.coerceIn(40, 150)
+        val cal = PpgCalibration(refSystolic = sys, refDiastolic = dia, refPulse = safePulse)
+        bpRepository.savePpgCalibration(cal)
+        _ppgCalibration.value = cal
+        showMessage("PPG 기준 보정 혈압이 ${sys}/${dia} mmHg (맥박 ${safePulse}bpm)로 저장되었습니다.")
+        return true
+    }
+
+    fun applyPpgResultToForm(result: PpgMeasurementResult) {
+        _formState.update {
+            it.copy(
+                systolic = result.estimatedSystolic.toString(),
+                diastolic = result.estimatedDiastolic.toString(),
+                pulse = result.bpm.toString(),
+                memo = "$PPG_ESTIMATE_TAG 보정 ${result.calibration.refSystolic}/${result.calibration.refDiastolic} · RMSSD ${result.rmssdMs}ms",
+                source = "camera"
+            )
+        }
+        showMessage("PPG 추정치(${result.estimatedSystolic}/${result.estimatedDiastolic} mmHg, ${result.bpm}bpm)를 입력칸에 채웠습니다.")
+    }
+
+    fun savePpgEstimate(result: PpgMeasurementResult, onSaved: () -> Unit) {
+        viewModelScope.launch {
+            val form = _formState.value
+            val memo = "$PPG_ESTIMATE_TAG 보정 ${result.calibration.refSystolic}/${result.calibration.refDiastolic} · RMSSD ${result.rmssdMs}ms"
+            val res = bpRepository.addRecord(
+                systolic = result.estimatedSystolic,
+                diastolic = result.estimatedDiastolic,
+                pulse = result.bpm,
+                arm = form.arm.code,
+                posture = form.posture.code,
+                measureTime = form.measureTime,
+                memo = memo,
+                source = "camera"
+            )
+            res.onSuccess {
+                showMessage("$PPG_ESTIMATE_TAG ${result.estimatedSystolic}/${result.estimatedDiastolic} mmHg (맥박 ${result.bpm}bpm)가 저장되었습니다.")
+                onSaved()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "PPG 측정 결과 저장에 실패했습니다.")
+            }
+        }
     }
 
     // --- Blood Pressure Data Analysis & Low-Latency Quick Tip ---

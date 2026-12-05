@@ -127,7 +127,12 @@ data class BpRecord(
 
     val postureEnum: MeasurementPosture
         get() = MeasurementPosture.fromCode(posture)
+
+    val isPpgEstimate: Boolean
+        get() = memo.startsWith(PPG_ESTIMATE_TAG)
 }
+
+const val PPG_ESTIMATE_TAG = "[PPG 추정치]"
 
 @Keep
 @IgnoreExtraProperties
