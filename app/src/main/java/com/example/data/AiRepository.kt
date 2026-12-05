@@ -72,6 +72,14 @@ data class AnalysisResult(
 
 class AiRepository {
 
+    private fun ensureFirebaseAiReady() {
+        val apps = runCatching { com.google.firebase.FirebaseApp.getApps(com.google.firebase.FirebaseApp.getInstance().applicationContext) }
+            .getOrNull()
+        if (apps.isNullOrEmpty()) {
+            throw IllegalStateException("Firebase AI 설정(google-services.json)이 없는 빌드입니다. AI 기능 외의 혈압 기록·차트·백업은 정상 이용할 수 있습니다.")
+        }
+    }
+
     private val ocrSchema = Schema.obj(
         mapOf(
             "systolic" to Schema.integer("수축기(최고) 혈압 수치 (mmHg), 인식 불가 시 0"),
@@ -93,8 +101,9 @@ class AiRepository {
         )
     )
 
-    private fun createOcrModel(modelName: String, thinkingLevel: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun createOcrModel(modelName: String, thinkingLevel: ThinkingLevel): GenerativeModel {
+        ensureFirebaseAiReady()
+        return Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { this.thinkingLevel = thinkingLevel }
@@ -102,9 +111,11 @@ class AiRepository {
                 responseSchema = ocrSchema
             }
         )
+    }
 
-    private val quickTipModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+    private fun createQuickTipModel(): GenerativeModel {
+        ensureFirebaseAiReady()
+        return Firebase.ai.generativeModel(
             modelName = LITE_MODEL,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
@@ -112,8 +123,9 @@ class AiRepository {
         )
     }
 
-    private fun createStandardAnalysisModel(): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun createStandardAnalysisModel(): GenerativeModel {
+        ensureFirebaseAiReady()
+        return Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
@@ -121,27 +133,33 @@ class AiRepository {
                 responseSchema = analysisSchema
             }
         )
+    }
 
-    private fun createHighThinkingAnalysisModel(): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun createHighThinkingAnalysisModel(): GenerativeModel {
+        ensureFirebaseAiReady()
+        return Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
             // No maxOutputTokens cap when using ThinkingLevel.HIGH so thinking + final answer never truncate
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.HIGH }
             }
         )
+    }
 
-    private fun createGroundedAnalysisModel(): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun createGroundedAnalysisModel(): GenerativeModel {
+        ensureFirebaseAiReady()
+        return Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             },
             tools = listOf(Tool.googleSearch())
         )
+    }
 
-    private fun createCoachModel(recordsContext: String): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun createCoachModel(recordsContext: String): GenerativeModel {
+        ensureFirebaseAiReady()
+        return Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
@@ -162,6 +180,7 @@ class AiRepository {
                 )
             }
         )
+    }
 
     private fun isTransientError(e: Throwable): Boolean =
         e is ServerException ||
@@ -258,7 +277,7 @@ class AiRepository {
         return try {
             val text = withTimeout(25_000L) {
                 val sb = StringBuilder()
-                quickTipModel.generateContentStream(prompt).collect { chunk ->
+                createQuickTipModel().generateContentStream(prompt).collect { chunk ->
                     chunk.text?.let { sb.append(it) }
                 }
                 sb.toString().trim()
@@ -454,6 +473,7 @@ class AiRepository {
         referenceBitmap: Bitmap?
     ): Result<Bitmap> {
         return try {
+            ensureFirebaseAiReady()
             val config = generationConfig {
                 responseModalities = listOf(ResponseModality.IMAGE)
                 imageConfig = ImageConfig.builder()

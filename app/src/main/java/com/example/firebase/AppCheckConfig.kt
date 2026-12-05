@@ -18,8 +18,9 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!SafeFirebaseProvider.isFirebaseAvailable(context)) {
+            Log.w(TAG, "Firebase가 초기화되지 않아 App Check 설정을 건너뜁니다 (로컬 모드).")
+            return
         }
 
         if (BuildConfig.DEBUG) {
@@ -64,7 +65,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
             }
         }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+    } catch (t: Throwable) {
+        Log.e(TAG, "Failed to initialize Firebase App Check - continuing safely", t)
     }
 }

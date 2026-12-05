@@ -51,7 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
+import com.example.firebase.SafeFirebaseProvider
 import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.onGoogleSignInClicked
 import com.example.ui.components.RatDragonAnimatedBackdrop
@@ -67,16 +67,19 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val firebaseAvailable = remember(context) { SafeFirebaseProvider.isFirebaseAvailable(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var isCheckingAutoSignIn by remember { mutableStateOf(firebaseAvailable) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(firebaseAvailable) {
+        if (!firebaseAvailable) {
+            isCheckingAutoSignIn = false
+            return@LaunchedEffect
+        }
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
             onAuthSuccess = {
                 isCheckingAutoSignIn = false
                 onAuthSuccess()
@@ -135,7 +138,7 @@ fun AuthScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Full-brightness animated Rat-Dragon showcase (zero dark overlay!)
+            // Full-brightness animated Rat-Dragon showcase (zero dark overlay)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,12 +192,12 @@ fun AuthScreen(
                     FeatureRow(
                         icon = Icons.Filled.Analytics,
                         title = "혈압 추이 그래프 & AI 정밀 분석",
-                        desc = "심층 추론과 최신 의학 가이드라인 기반 리포트 제공"
+                        desc = "기간별 통계, 맥압(PP)·MAP 및 정밀 리포트 제공"
                     )
                     FeatureRow(
                         icon = Icons.Filled.CloudDone,
-                        title = "안전한 클라우드 동기화",
-                        desc = "Google 계정별로 혈압 기록과 분석 내역을 안전하게 보호"
+                        title = "로컬 안전 저장 & 클라우드 동기화",
+                        desc = "로그인 없이도 기기에 바로 기록하고 JSON 백업 가능"
                     )
                 }
             }
@@ -221,7 +224,7 @@ fun AuthScreen(
                             modifier = Modifier.testTag("error_fallback_guest_button")
                         ) {
                             Text(
-                                text = "로컬 안전 모드로 바로 시작하기 →",
+                                text = "로컬 모드로 바로 시작하기 →",
                                 color = VerdigrisPrimary,
                                 fontWeight = FontWeight.Bold
                             )
@@ -236,14 +239,13 @@ fun AuthScreen(
                     isLoading = true
                     onGoogleSignInClicked(
                         context = context,
-                        credentialManager = credentialManager,
                         onAuthSuccess = {
                             isLoading = false
                             onAuthSuccess()
                         },
                         onAuthError = { msg ->
                             isLoading = false
-                            errorMessage = "$msg\nGoogle 계정이 없거나 미리보기 환경이라면 아래 게스트 모드로 즉시 기록할 수 있습니다."
+                            errorMessage = msg
                         },
                         scope = scope,
                         onAuthCancelled = {
@@ -288,11 +290,11 @@ fun AuthScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("guest_start_button")
             ) {
                 Text(
-                    text = "계정 없이 기기에 바로 기록하기 (게스트 모드)",
+                    text = "로그인 없이 로컬 모드로 시작하기",
                     color = VerdigrisPrimary,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold

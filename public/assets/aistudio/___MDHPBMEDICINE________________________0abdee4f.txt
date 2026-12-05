@@ -1,0 +1,310 @@
+================================================================================
+[긴급 버그 수정 통합 명세서: 쥐룡 (MDHPBMEDICINE) 앱 실행 즉시 튕김(Startup Crash) 해결]
+대상 저장소: github.com/kooy0105-wq/MDHPBMEDICINE
+증상 분석: 앱 아이콘 터치 -> 스플래시 로고 표시(약 1초) -> 즉시 강제 종료 및 홈 화면 복귀
+작성 목적: Firebase 초기화 크래시, AuthManager 런타임 예외, ViewModel/DB 초기화 오류 원천 차단 및 안전 실행 아키텍처 적용
+================================================================================
+
+1. 영상에서 확인된 '스플래시 직후 즉시 튕김'의 5대 핵심 원인 진단
+--------------------------------------------------------------------------------
+Android 앱이 스플래시 화면(WindowBackground / SplashScreen API)을 보여준 직후 첫 번째 화면(UI)을 그리지 못하고 1초 만에 홈 화면으로 튕기는 것은 **메인 스레드(UI Thread)에서 `onCreate()` 실행 도중 잡히지 않은 예외(Uncaught Exception)**가 발생했기 때문입니다.
+
+현재 `MDHPBMEDICINE` 프로젝트 구조(`com.example.firebase.AuthManager.kt` 포함)에서 가장 유력한 5가지 원인은 다음과 같습니다.
+
+[원인 1] `IllegalStateException: Default FirebaseApp is not initialized` (가장 유력 - 80%)
+- 현상: `google-services.json`이 없거나 `com.google.gms.google-services` 플러그인이 정상적으로 리소스를 생성하지 못한 상태에서, 앱 시작과 동시에 `AuthManager`나 `MainActivity`, `ViewModel` 생성자에서 `FirebaseAuth.getInstance()` 또는 `FirebaseFirestore.getInstance()`를 즉시 호출함.
+- 결과: Firebase SDK가 `Default FirebaseApp is not initialized in this process` 예외를 던지며 앱 프로세스가 0.5초 만에 즉시 종료됨.
+
+[원인 2] `AuthManager.kt` 초기화 시 `default_web_client_id` 빈 문자열/누락 예외
+- 현상: 컴파일 오류를 해결하기 위해 `default_web_client_id`를 동적 조회하거나 플레이스홀더로 넣었으나, `GoogleSignInOptions.Builder`나 `GetGoogleIdOption.Builder().setServerClientId(clientId)`에 빈 문자열(`""`)이 전달됨.
+- 결과: Google Play Services / Credential Manager SDK가 `IllegalArgumentException: serverClientId should not be empty`를 발생시키며 앱이 즉시 튕김.
+
+[원인 3] `AndroidManifest.xml` 설정 누락 및 테마(Theme) 충돌
+- 현상: `MainActivity`가 `ComponentActivity` 또는 `AppCompatActivity`를 상속하는데, Manifest에 지정된 테마가 호환되지 않거나(예: AppCompatActivity에 Material3가 아닌 일반 테마 적용), `android:name=".MyApplication"` 클래스가 선언되었으나 실제 파일이 없거나 생성자 오류가 있음.
+- 결과: `InflateException` 또는 `IllegalStateException: You need to use a Theme.AppCompat theme`로 즉시 종료.
+
+[원인 4] Room 데이터베이스 또는 로컬 저장소(DataStore/SharedPreferences) 초기화 오류
+- 현상: 혈압 기록 스키마가 변경되었으나 DB 버전(`version`)을 올리지 않았거나 `.fallbackToDestructiveMigration()`이 빠져 있어 기존 설치 데이터와 충돌.
+- 결과: `IllegalStateException: Room cannot verify the data integrity` 발생 후 즉시 크래시.
+
+[원인 5] 전역 크래시 핸들러(Global Crash Handler) 부재
+- 현상: 런타임 오류가 발생했을 때 이를 가로채서 사용자에게 알려주거나 안전 모드로 전환하는 방어 코드가 전혀 없어, 스마트폰 OS가 앱을 조용히 죽이고 홈 화면으로 돌려보냄.
+
+================================================================================
+2. 무중단 안전 실행 아키텍처 (Zero-Crash Startup Architecture) 설계
+================================================================================
+
+앱이 어떤 환경(오프라인, Firebase 미설정, 구형/신형 Android OS)에서도 **절대 홈 화면으로 튕기지 않도록** 4단계 방어막을 구축합니다.
+
+[방어막 1] `SafeFirebaseProvider` (지연 초기화 및 안전 래퍼)
+- 앱 시작 시점에 `FirebaseAuth.getInstance()`를 절대 직접 호출하지 않습니다.
+- 반드시 `FirebaseApp.getApps(context).isNotEmpty()`를 먼저 확인하고, 비어 있다면 `try-catch`로 감싸서 `null`을 반환합니다.
+- Firebase가 초기화되지 않은 경우에도 앱은 크래시 없이 즉시 **'로컬 안전 모드(Local-Only Mode)'**로 정상 부팅되어 혈압 기록, 카메라 스캔, 그래프 조회 기능을 100% 사용할 수 있어야 합니다.
+
+[방어막 2] `AuthManager.kt` 완전 방어형 리팩토링
+- 생성자(`init` 블록) 내부에서 Firebase나 GoogleSignInClient를 즉시 생성하지 않고, 사용자가 실제로 **'Google 계정으로 시작하기'** 버튼을 눌렀을 때만 지연(Lazy) 초기화합니다.
+- `resolveWebClientId(context)`가 빈 문자열이거나 `placeholder` 문자열을 포함할 경우, SDK를 호출하지 않고 즉시 사용자에게 안내 토스트/스낵바를 띄우며 **'게스트(로컬) 모드로 계속하기'** 옵션을 제공합니다.
+
+[방어막 3] `GlobalCrashHandler` 및 크래시 리포트 화면 (`CrashActivity`)
+- `Application.onCreate()`에서 `Thread.setDefaultUncaughtExceptionHandler`를 등록합니다.
+- 만약 예상치 못한 예외가 발생하더라도 앱이 그냥 꺼지지 않고, 에러 원인(Exception 이름 + 발생 파일명 + 줄 번호)을 화면에 띄워주고 **[에러 로그 복사하기]** 및 **[안전 모드로 앱 다시 시작]** 버튼을 제공합니다.
+
+[방어막 4] `MainActivity.onCreate()` 단계별 격리
+- `super.onCreate(savedInstanceState)` 직후 UI 렌더링(`setContent { ... }`)까지 어떠한 블로킹 작업이나 외부 SDK 초기화도 메인 스레드에 직접 노출하지 않습니다.
+- 모든 초기화 작업은 `try-catch`로 보호하고, 실패 시 `AppInitState.FallbackLocalMode` 상태로 전환하여 메인 화면이 무조건 뜨도록 보장합니다.
+
+================================================================================
+3. 핵심 파일별 전체 수정 코드 명세 (Kotlin / XML)
+================================================================================
+
+[3.1 `app/src/main/java/com/example/firebase/SafeFirebaseProvider.kt` (신규 생성)]
+```kotlin
+package com.example.firebase
+
+import android.content.Context
+import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+
+/**
+ * google-services.json이 누락되었거나 Firebase 설정이 불완전한 환경에서도
+ * 앱 실행 즉시 크래시(IllegalStateException)가 발생하지 않도록 보호하는 안전 래퍼.
+ */
+object SafeFirebaseProvider {
+    private const val TAG = "SafeFirebaseProvider"
+
+    @Volatile
+    private var initialized = false
+
+    fun isFirebaseAvailable(context: Context): Boolean {
+        return try {
+            if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+                initialized = true
+                true
+            } else {
+                val app = FirebaseApp.initializeApp(context.applicationContext)
+                initialized = (app != null)
+                initialized
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Firebase 초기화 불가 - 로컬 모드로 동작합니다: ${t.message}")
+            initialized = false
+            false
+        }
+    }
+
+    fun getAuthOrNull(context: Context): FirebaseAuth? {
+        return if (isFirebaseAvailable(context)) {
+            try {
+                FirebaseAuth.getInstance()
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseAuth 획득 실패: ${t.message}")
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    fun getFirestoreOrNull(context: Context): FirebaseFirestore? {
+        return if (isFirebaseAvailable(context)) {
+            try {
+                FirebaseFirestore.getInstance()
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseFirestore 획득 실패: ${t.message}")
+                null
+            }
+        } else {
+            null
+        }
+    }
+}
+```
+
+[3.2 `app/src/main/java/com/example/firebase/AuthManager.kt` (전면 수정)]
+```kotlin
+package com.example.firebase
+
+import android.content.Context
+import android.util.Log
+import com.google.firebase.auth.FirebaseUser
+
+sealed class AuthResult {
+    data class Success(val uid: String, val email: String?, val displayName: String?, val isGuest: Boolean) : AuthResult()
+    data class FallbackGuest(val reason: String) : AuthResult()
+    data class Error(val message: String) : AuthResult()
+}
+
+class AuthManager(private val context: Context) {
+
+    companion object {
+        private const val TAG = "AuthManager"
+        private const val PREF_NAME = "mdhpb_auth_prefs"
+        private const val KEY_GUEST_MODE = "is_guest_mode"
+        private const val KEY_GUEST_UID = "guest_uid"
+    }
+
+    private val prefs by lazy {
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    }
+
+    /**
+     * R.string.default_web_client_id 직접 참조로 인한 컴파일 오류 및
+     * 빈 문자열 전달로 인한 런타임 크래시를 동시에 차단합니다.
+     */
+    fun resolveWebClientId(): String {
+        return try {
+            val resId = context.resources.getIdentifier(
+                "default_web_client_id",
+                "string",
+                context.packageName
+            )
+            if (resId == 0) return ""
+            val value = context.getString(resId).trim()
+            if (value.isBlank() || value.contains("placeholder", ignoreCase = true) || value.startsWith("000000")) {
+                ""
+            } else {
+                value
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "default_web_client_id 조회 실패: ${t.message}")
+            ""
+        }
+    }
+
+    fun getCurrentUserOrNull(): FirebaseUser? {
+        return SafeFirebaseProvider.getAuthOrNull(context)?.currentUser
+    }
+
+    fun isSignedIn(): Boolean {
+        if (prefs.getBoolean(KEY_GUEST_MODE, false)) return true
+        return getCurrentUserOrNull() != null
+    }
+
+    fun getActiveUserId(): String {
+        val firebaseUid = getCurrentUserOrNull()?.uid
+        if (!firebaseUid.isNullOrBlank()) return firebaseUid
+        return prefs.getString(KEY_GUEST_UID, "local-guest-user") ?: "local-guest-user"
+    }
+
+    fun signInAsLocalGuest(): AuthResult.Success {
+        val guestUid = prefs.getString(KEY_GUEST_UID, null) ?: "guest_${System.currentTimeMillis()}"
+        prefs.edit()
+            .putBoolean(KEY_GUEST_MODE, true)
+            .putString(KEY_GUEST_UID, guestUid)
+            .apply()
+        return AuthResult.Success(
+            uid = guestUid,
+            email = "local@mdhpbmedicine.app",
+            displayName = "로컬 사용자",
+            isGuest = true
+        )
+    }
+
+    /**
+     * Google 로그인 시작 전 사전 검증.
+     * Firebase나 Web Client ID가 준비되지 않은 경우 크래시 대신 안전하게 로컬 모드 전환 안내.
+     */
+    fun canAttemptGoogleSignIn(): Pair<Boolean, String> {
+        if (!SafeFirebaseProvider.isFirebaseAvailable(context)) {
+            return Pair(false, "Firebase 설정(google-services.json)이 없어 로컬 모드로 전환합니다.")
+        }
+        val webClientId = resolveWebClientId()
+        if (webClientId.isBlank()) {
+            return Pair(false, "Google 웹 클라이언트 ID가 설정되지 않아 로컬 모드로 전환합니다.")
+        }
+        return Pair(true, webClientId)
+    }
+
+    fun signOut() {
+        try {
+            SafeFirebaseProvider.getAuthOrNull(context)?.signOut()
+        } catch (t: Throwable) {
+            Log.w(TAG, "로그아웃 중 예외 무시: ${t.message}")
+        } finally {
+            prefs.edit().putBoolean(KEY_GUEST_MODE, false).apply()
+        }
+    }
+}
+```
+
+[3.3 전역 크래시 방지 `Application` 클래스 (`MdhpbApplication.kt`)]
+```kotlin
+package com.example.mdhpbmedicine // 프로젝트 실제 패키지에 맞게 조정
+
+import android.app.Application
+import android.content.Intent
+import android.util.Log
+import com.example.firebase.SafeFirebaseProvider
+import java.io.PrintWriter
+import java.io.StringWriter
+
+class MdhpbApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+
+        // 1. 전역 예외 핸들러 등록: 튕김 대신 화면에 에러 원인 표시
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val stackTrace = sw.toString()
+                Log.e("MDHPB_CRASH", "Uncaught Exception:\n$stackTrace")
+
+                val intent = Intent(applicationContext, CrashReportActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    putExtra("CRASH_LOG", stackTrace)
+                }
+                startActivity(intent)
+                android.os.Process.killProcess(android.os.Process.myPid())
+                System.exit(1)
+            } catch (e: Throwable) {
+                defaultHandler?.uncaughtException(thread, throwable)
+            }
+        }
+
+        // 2. Firebase 안전 초기화 시도 (실패해도 크래시 없음)
+        SafeFirebaseProvider.isFirebaseAvailable(this)
+    }
+}
+```
+
+[3.4 크래시 진단 화면 (`CrashReportActivity.kt`)]
+- 만약 예상치 못한 버그로 앱이 멈추더라도 홈 화면으로 튕기지 않고, 스마트폰 화면에 **정확한 에러 로그 텍스트**와 **[로그 복사하기]** 버튼을 띄워주어 사용자가 1초 만에 원인을 복사해 AI에게 전달할 수 있게 합니다.
+
+================================================================================
+4. Google AI Studio / 코딩 에이전트 붙여넣기용 통합 프롬프트
+================================================================================
+
+아래 프롬프트를 그대로 복사하여 Google AI Studio(또는 사용 중인 코딩 AI)에 붙여넣고 실행하세요.
+
+--- [프롬프트 시작] ---
+APK 빌드 및 스마트폰 설치는 완료되었으나, 앱 아이콘을 눌러 실행하면 스플래시 화면이 1초 떴다가 즉시 홈 화면으로 튕기는(Startup Crash) 심각한 버그가 발생하고 있습니다.
+
+앱 시작 시점(`Application.onCreate`, `MainActivity.onCreate`, `AuthManager`, `ViewModel`, `Room DB`)에서 발생하는 모든 잠재적 런타임 크래시를 원천 차단하기 위해 아래 5가지 작업을 프로젝트 전체에 적용해 주세요.
+
+1. **Firebase 지연/안전 초기화 래퍼(`SafeFirebaseProvider.kt`) 도입 (가장 중요)**:
+   - 프로젝트 내 모든 코드에서 `FirebaseAuth.getInstance()`와 `FirebaseFirestore.getInstance()`를 직접 호출하는 부분을 찾아 `SafeFirebaseProvider.getAuthOrNull(context)` / `getFirestoreOrNull(context)`로 교체하세요.
+   - `google-services.json`이 없거나 초기화에 실패해도 `IllegalStateException: Default FirebaseApp is not initialized`가 절대 발생하지 않도록 `try-catch`로 감싸고, 실패 시 자동으로 로컬 모드로 동작하게 만드세요.
+
+2. **`AuthManager.kt` 초기화 크래시 방지 및 게스트 모드 폴백**:
+   - `AuthManager` 생성자나 `init` 블록에서 GoogleSignInClient / CredentialManager / FirebaseAuth를 즉시 초기화하지 마세요.
+   - `default_web_client_id`가 비어 있거나 플레이스홀더 값일 때 `setServerClientId("")`로 인한 `IllegalArgumentException` 크래시가 나지 않도록 사전 검사 후, 설정이 없으면 즉시 '로컬 게스트 모드'로 안전하게 로그인되어 메인 대시보드로 진입하도록 수정하세요.
+   - 랜딩 화면의 'Google 계정으로 시작하기' 버튼 하단에 '계정 없이 기기에 바로 기록하기(로컬 모드)' 버튼도 추가해 주세요.
+
+3. **Room DB 및 로컬 저장소 안전 초기화**:
+   - Room 데이터베이스를 사용 중이라면 빌더에 `.fallbackToDestructiveMigration()`을 반드시 추가하고, 초기화 실패 시에도 앱이 죽지 않도록 예외 처리를 적용하세요.
+
+4. **전역 크래시 리포트 화면(`MdhpbApplication.kt` + `CrashReportActivity.kt`) 추가**:
+   - `Application` 클래스를 생성해 `AndroidManifest.xml`의 `<application android:name="...">`에 등록하세요.
+   - `Thread.setDefaultUncaughtExceptionHandler`를 설정하여 만약 다른 예상치 못한 오류가 발생하더라도 홈 화면으로 튕기지 않고, 화면에 **에러 스택트레이스 전체**와 **[에러 로그 복사]** 및 **[앱 다시 시작]** 버튼이 뜨도록 구현하세요.
+
+5. **`AndroidManifest.xml` 및 `MainActivity.kt` 점검**:
+   - `MainActivity`의 `onCreate()`에서 테마 충돌이나 권한 요청(`CAMERA` 등)으로 인해 시작 직후 튕기지 않도록 권한 요청은 사용자가 카메라 스캔 버튼을 눌렀을 때만 실행되도록 분리하세요.
+   - 수정 후 GitHub Actions(`./gradlew assembleDebug`)에서 컴파일 오류가 전혀 없도록 모든 import와 패키지 경로를 정확히 맞춰 주세요.
+
+수정 및 추가된 모든 파일의 전체 코드를 출력하고 바로 커밋할 수 있게 정리해 주세요.
+--- [프롬프트 끝] ---
+================================================================================

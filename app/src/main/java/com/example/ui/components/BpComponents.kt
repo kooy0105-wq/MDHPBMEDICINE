@@ -171,7 +171,9 @@ fun RatDragonAnimatedBackdrop(
             val decoded = withContext(Dispatchers.IO) {
                 runCatching {
                     val source = ImageDecoder.createSource(context.resources, R.raw.rat_dragon_loop)
-                    ImageDecoder.decodeDrawable(source).apply {
+                    ImageDecoder.decodeDrawable(source) { decoder, _, _ ->
+                        decoder.setTargetSampleSize(2)
+                    }.apply {
                         if (this is AnimatedImageDrawable) {
                             repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
                         }

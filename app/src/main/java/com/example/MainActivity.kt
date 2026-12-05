@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,8 +58,9 @@ import com.example.data.AiRepository
 import com.example.data.BpRepository
 import com.example.data.GUEST_USER_ID
 import com.example.data.LocalBpStore
-import com.example.firebase.authStateFlow
+import com.example.firebase.SafeFirebaseProvider
 import com.example.firebase.configureAppCheck
+import com.example.firebase.safeAuthStateFlow
 import com.example.firebase.signOutUser
 import com.example.ui.screens.AnalysisScreen
 import com.example.ui.screens.AuthScreen
@@ -69,9 +69,6 @@ import com.example.ui.screens.CoachAndStudioScreen
 import com.example.ui.screens.TrackerScreen
 import com.example.ui.theme.RatDragonBpTheme
 import com.example.viewmodel.BpViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 const val ROUTE_TRACKER = "tracker"
 const val ROUTE_CAMERA = "camera"
@@ -96,7 +93,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check before UI, ViewModels, or Firebase operations
+        // STEP 1: Firebase가 활성화된 환경에서만 App Check를 안전하게 구성 (미설정 시 무시)
         configureAppCheck(this, intent)
 
         enableEdgeToEdge(
@@ -115,8 +112,9 @@ class MainActivity : ComponentActivity() {
 fun AppContent() {
     val context = LocalContext.current
     val localStore = remember(context) { LocalBpStore(context) }
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val auth = remember(context) { SafeFirebaseProvider.getAuthOrNull(context) }
+    val authFlow = remember(auth) { safeAuthStateFlow(auth) }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
     var guestModeActive by remember { mutableStateOf(localStore.isGuestModeEnabled()) }
 
     val user = currentUser
@@ -170,7 +168,6 @@ private fun MainAppShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: BpViewModel = viewModel(
         key = "${currentUserId}_$isGuestMode",
@@ -179,18 +176,20 @@ private fun MainAppShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = if (isGuestMode) null else SafeFirebaseProvider.getFirestoreOrNull(app)
+                val auth = if (isGuestMode) null else SafeFirebaseProvider.getAuthOrNull(app)
+                val effectiveGuestMode = isGuestMode || db == null || auth == null
                 val localStore = LocalBpStore(app)
                 BpViewModel(
                     bpRepository = BpRepository(
                         db = db,
                         localStore = localStore,
-                        isGuestMode = isGuestMode
+                        isGuestMode = effectiveGuestMode,
+                        auth = auth
                     ),
                     aiRepository = AiRepository(),
                     currentUserId = currentUserId,
-                    isGuestMode = isGuestMode
+                    isGuestMode = effectiveGuestMode
                 )
             }
         }
@@ -284,10 +283,10 @@ private fun MainAppShell(
                                 viewModel = viewModel,
                                 onNavigateToCamera = { navigateToTab(ROUTE_CAMERA) },
                                 onSignOutClick = {
-                                    if (isGuestMode) {
+                                    if (viewModel.isGuestMode) {
                                         onExitSession()
                                     } else {
-                                        signOutUser(credentialManager, scope)
+                                        signOutUser(context, scope)
                                     }
                                 }
                             )

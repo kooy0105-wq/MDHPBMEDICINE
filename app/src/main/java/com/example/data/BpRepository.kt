@@ -1,13 +1,11 @@
 package com.example.data
 
 import android.content.Context
-import com.example.R
 import com.example.firebase.OperationType
+import com.example.firebase.SafeFirebaseProvider
 import com.example.firebase.handleFirestoreError
-import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -24,26 +22,30 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.tasks.await
 
 class BpRepository(
-    private val db: FirebaseFirestore,
+    private val db: FirebaseFirestore?,
     private val localStore: LocalBpStore,
     private val isGuestMode: Boolean,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context, isGuestMode: Boolean) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
+        db = if (isGuestMode) null else SafeFirebaseProvider.getFirestoreOrNull(context),
         localStore = LocalBpStore(context.applicationContext),
-        isGuestMode = isGuestMode
+        isGuestMode = isGuestMode,
+        auth = if (isGuestMode) null else SafeFirebaseProvider.getAuthOrNull(context)
     )
 
+    private val useLocalOnly: Boolean
+        get() = isGuestMode || db == null || auth == null
+
     private fun requireCloudUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("Google 로그인 후 클라우드 동기화를 이용할 수 있습니다.")
     }
 
     fun observeRecords(userId: String): Flow<List<BpRecord>> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             return localStore.records
         }
         return flow {
@@ -51,7 +53,7 @@ class BpRepository(
             check(uid == userId) { "사용자 세션이 변경되었습니다." }
             val path = "users/$uid/bp_records"
             emitAll(
-                db.collection("users").document(uid).collection("bp_records")
+                cloudDb.collection("users").document(uid).collection("bp_records")
                     .orderBy("createdAt", Query.Direction.DESCENDING)
                     .snapshots()
                     .map { snapshot ->
@@ -67,7 +69,7 @@ class BpRepository(
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
                         val ex = firestoreError ?: (error as? Exception)
-                        if (ex != null && auth.currentUser?.uid == uid) {
+                        if (ex != null && cloudAuth.currentUser?.uid == uid) {
                             handleFirestoreError(ex, OperationType.LIST, path)
                         }
                         throw error
@@ -105,7 +107,9 @@ class BpRepository(
             return Result.failure(e)
         }
 
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.addRecord(
                 systolic = systolic,
                 diastolic = diastolic,
@@ -121,14 +125,14 @@ class BpRepository(
             return Result.success(Unit)
         }
 
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bp_records"
+        var docPath = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/bp_records"
         return try {
             val uid = requireCloudUserId()
             val (defaultDateKey, defaultDisplayTime) = currentDateKeyAndDisplayTime()
             val dateKey = dateKeyOverride?.takeIf { it.length == 10 } ?: defaultDateKey
             val displayTime = displayTimeOverride?.ifBlank { defaultDisplayTime }?.take(25) ?: defaultDisplayTime
 
-            val docRef = db.collection("users").document(uid).collection("bp_records").document()
+            val docRef = cloudDb.collection("users").document(uid).collection("bp_records").document()
             docPath = docRef.path
 
             val payload = mutableMapOf<String, Any>(
@@ -179,15 +183,17 @@ class BpRepository(
     }
 
     suspend fun deleteRecord(recordId: String): Result<Unit> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.deleteRecord(recordId)
             return Result.success(Unit)
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bp_records/$recordId"
+        var docPath = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/bp_records/$recordId"
         return try {
             val uid = requireCloudUserId()
             require(recordId.isNotBlank()) { "삭제할 기록 ID가 비어 있습니다." }
-            val docRef = db.collection("users").document(uid)
+            val docRef = cloudDb.collection("users").document(uid)
                 .collection("bp_records").document(recordId)
             docPath = docRef.path
             docRef.delete().await()
@@ -201,17 +207,19 @@ class BpRepository(
     }
 
     suspend fun deleteAllRecords(recordIds: List<String>): Result<Unit> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.clearAllRecords()
             return Result.success(Unit)
         }
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bp_records"
+        var path = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/bp_records"
         return try {
             val uid = requireCloudUserId()
             path = "users/$uid/bp_records"
-            val col = db.collection("users").document(uid).collection("bp_records")
+            val col = cloudDb.collection("users").document(uid).collection("bp_records")
             recordIds.filter { it.isNotBlank() }.chunked(400).forEach { chunk ->
-                val batch = db.batch()
+                val batch = cloudDb.batch()
                 chunk.forEach { id -> batch.delete(col.document(id)) }
                 batch.commit().await()
             }
@@ -225,7 +233,9 @@ class BpRepository(
     }
 
     fun observeAnalyses(userId: String): Flow<List<BpAiAnalysis>> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             return localStore.analyses
         }
         return flow {
@@ -233,7 +243,7 @@ class BpRepository(
             check(uid == userId) { "사용자 세션이 변경되었습니다." }
             val path = "users/$uid/ai_analyses"
             emitAll(
-                db.collection("users").document(uid).collection("ai_analyses")
+                cloudDb.collection("users").document(uid).collection("ai_analyses")
                     .orderBy("createdAt", Query.Direction.DESCENDING)
                     .snapshots()
                     .map { snapshot ->
@@ -248,7 +258,7 @@ class BpRepository(
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
                         val ex = firestoreError ?: (error as? Exception)
-                        if (ex != null && auth.currentUser?.uid == uid) {
+                        if (ex != null && cloudAuth.currentUser?.uid == uid) {
                             handleFirestoreError(ex, OperationType.LIST, path)
                         }
                         throw error
@@ -271,15 +281,17 @@ class BpRepository(
         val safeAdvice = advice.trim().ifBlank { "규칙적인 측정을 이어가세요." }.take(4000)
         val safeCount = recordCount.coerceIn(1, 10000)
 
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.addAnalysis(safeSummary, safeRisk, safeAdvice, safeCount, safeMode)
             return Result.success(Unit)
         }
 
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/ai_analyses"
+        var docPath = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/ai_analyses"
         return try {
             val uid = requireCloudUserId()
-            val docRef = db.collection("users").document(uid).collection("ai_analyses").document()
+            val docRef = cloudDb.collection("users").document(uid).collection("ai_analyses").document()
             docPath = docRef.path
             docRef.set(
                 mapOf(
@@ -302,15 +314,17 @@ class BpRepository(
     }
 
     suspend fun deleteAnalysis(analysisId: String): Result<Unit> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.deleteAnalysis(analysisId)
             return Result.success(Unit)
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/ai_analyses/$analysisId"
+        var docPath = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/ai_analyses/$analysisId"
         return try {
             val uid = requireCloudUserId()
             require(analysisId.isNotBlank())
-            val docRef = db.collection("users").document(uid)
+            val docRef = cloudDb.collection("users").document(uid)
                 .collection("ai_analyses").document(analysisId)
             docPath = docRef.path
             docRef.delete().await()
@@ -324,7 +338,9 @@ class BpRepository(
     }
 
     fun observeChatMessages(userId: String): Flow<List<CoachMessage>> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             return localStore.chatMessages
         }
         return flow {
@@ -332,7 +348,7 @@ class BpRepository(
             check(uid == userId) { "사용자 세션이 변경되었습니다." }
             val path = "users/$uid/chat_messages"
             emitAll(
-                db.collection("users").document(uid).collection("chat_messages")
+                cloudDb.collection("users").document(uid).collection("chat_messages")
                     .orderBy("createdAt", Query.Direction.ASCENDING)
                     .snapshots()
                     .map { snapshot ->
@@ -347,7 +363,7 @@ class BpRepository(
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
                         val ex = firestoreError ?: (error as? Exception)
-                        if (ex != null && auth.currentUser?.uid == uid) {
+                        if (ex != null && cloudAuth.currentUser?.uid == uid) {
                             handleFirestoreError(ex, OperationType.LIST, path)
                         }
                         throw error
@@ -361,15 +377,17 @@ class BpRepository(
         val safeText = text.trim().take(8000)
         if (safeText.isEmpty()) return Result.failure(IllegalArgumentException("메시지 내용이 비어 있습니다."))
 
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.addChatMessage(safeRole, safeText)
             return Result.success(Unit)
         }
 
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/chat_messages"
+        var docPath = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/chat_messages"
         return try {
             val uid = requireCloudUserId()
-            val docRef = db.collection("users").document(uid).collection("chat_messages").document()
+            val docRef = cloudDb.collection("users").document(uid).collection("chat_messages").document()
             docPath = docRef.path
             docRef.set(
                 mapOf(
@@ -389,17 +407,19 @@ class BpRepository(
     }
 
     suspend fun clearChatMessages(messageIds: List<String>): Result<Unit> {
-        if (isGuestMode) {
+        val cloudDb = db
+        val cloudAuth = auth
+        if (useLocalOnly || cloudDb == null || cloudAuth == null) {
             localStore.clearChatMessages()
             return Result.success(Unit)
         }
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/chat_messages"
+        var path = "users/${cloudAuth.currentUser?.uid ?: "unauthenticated"}/chat_messages"
         return try {
             val uid = requireCloudUserId()
             path = "users/$uid/chat_messages"
-            val col = db.collection("users").document(uid).collection("chat_messages")
+            val col = cloudDb.collection("users").document(uid).collection("chat_messages")
             messageIds.filter { it.isNotBlank() }.chunked(400).forEach { chunk ->
-                val batch = db.batch()
+                val batch = cloudDb.batch()
                 chunk.forEach { id -> batch.delete(col.document(id)) }
                 batch.commit().await()
             }
